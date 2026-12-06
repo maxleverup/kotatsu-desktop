@@ -1,27 +1,58 @@
-# Kotatsu Desktop
+<div align="center">
 
-Desktop manga reader for Windows built with **Tauri**, **React + TypeScript**, **Rust**, and an embedded **Kotatsu Parser Bridge (JVM)** supporting hundreds of multilingual sources.
+<img src="./src-tauri/icons/128x128.png" alt="Kotatsu Desktop" width="84"/>
 
-## Features
+**[Kotatsu Desktop](https://github.com/maxleverup/kotatsu-desktop) is a free and open-source manga reader for Windows inspired by
+[Kotatsu-Redo](https://github.com/Kotatsu-Redo/Kotatsu-Redo), featuring built-in online content sources and automatic Wi-Fi sync with Android.**
 
-- **5 Priority Languages UI & Source Filtering:** Vietnamese (`vi`), English (`en`), Japanese (`ja`), Korean (`ko`), and Chinese (`zh`), with a first-run onboarding wizard and live language switching.
-- **Universal Multilingual Advanced Search:** Search across active sources regardless of language, with synonym-mapped genres (include/exclude), status, content rating, type, minimum chapters, and year filters.
-- **Discover & Explore:** Personalized *For You* and *Top Ranked* shelves alongside Android-parity source catalog & filters.
-- **Fast Reader & Gesture Tools:**
-  - Instant resume & background pre-warming (`Đọc tiếp`)
-  - **Wipe to Erase** (scrub back-and-forth or draw box to hide ad banners/panels across future chapters)
-  - Smooth cursor-anchored **`Ctrl + Wheel`** zoom (`Ctrl + 0` to reset) & **`F11`** fullscreen
-- **Source Migration (`MigrateUseCase`):** Replace a manga's source while transferring reading progress (mapped chapter, page, scroll, percent, read checkmarks), favorites, and bookmarks.
-- **LAN Wi-Fi Sync & Backup:** Sync history across Kotatsu Mobile/Desktop on LAN and import/export `.bk.zip` backups.
+![Windows 10/11](https://img.shields.io/badge/windows-10%20%7C%2011%20x64-0078d4) [![Release v0.61.0](https://img.shields.io/badge/release-v0.61.0-brightgreen)](https://github.com/maxleverup/kotatsu-desktop/releases/tag/v0.61.0) [![Android APK](https://img.shields.io/badge/companion-Android%20APK-3ddc84)](https://github.com/maxleverup/kotatsu-desktop/releases/tag/v0.61.0) [![License: GPLv3](https://img.shields.io/badge/license-GPLv3-blue)](http://www.gnu.org/licenses/gpl-3.0.en.html)
 
-## Download & Install
+### Main Features
 
-Grab the latest Windows x64 binaries from **[GitHub Releases](../../releases)**:
+<div align="left">
 
-- **`KotatsuDesktop-Setup-v61.exe`** — Standard Windows installer (bundles app binary, Java runtime, and `kotatsu-parser-bridge`, creates Start Menu & Desktop shortcuts, checks WebView2 Runtime, and registers Add/Remove Programs uninstaller).
-- **`KotatsuDesktop-Portable.zip`** — Standalone portable build storing profile data in its local `data/` directory.
+-   950+ online manga sources ([kotatsu-parsers-redo](https://github.com/Kotatsu-Redo/kotatsu-parsers-redo)), with 5 priority UI & catalog languages (English, Vietnamese, Japanese, Korean, Chinese), first-run onboarding wizard, source pinning, health checks, and automatic mirror switching
+-   **Universal Multilingual Advanced Search & Filters:** search across all active sources regardless of language, with include/exclude genre chips, publication status, content rating, type, minimum chapter count, author, year range, and automatic cross-language genre mapping
+-   **Cursor-Anchored `Ctrl + Scroll` Zoom & Desktop Reader:** hold `Ctrl` + scroll wheel to zoom smoothly without shifting your cursor (`Ctrl + 0` or click the `%` pill to reset), drag-to-pan while zoomed, `F11` fullscreen anywhere, **Wipe to Erase** scrub gesture to auto-hide ad banners/panels across future chapters, instant *Continue Reading* pre-warm, and a built-in first-run gesture guide
+-   **Automatic Wi-Fi LAN Sync:** automatically discover devices and sync reading history and progress over your local Wi-Fi network between Kotatsu Desktop and the companion [Kotatsu-Redo Android APK](https://github.com/maxleverup/kotatsu-desktop/releases/tag/v0.61.0) — no account or cloud server needed
+-   **Discover & Explore:** Android-parity *For You* recommendations, *Top Ranked* charts (`Day` / `Week` / `Month`), and full per-source filter browsing
+-   **Source Migration (Alternatives):** replace a manga's source while seamlessly transferring reading history, mapped chapter progress, page & scroll offsets, favorites, and bookmarks
+-   **Library & Backups:** favorites in custom categories, reading history, bookmarks, incognito mode, and full `.bk.zip` Kotatsu backup import/export compatible with Android
+-   **Adaptive Material You UI:** pure-black dark & light themes with accent presets, smoothly gliding between compact portrait mode and widescreen landscape layout
+-   **Built-in Networking:** DNS-over-HTTPS, interactive browser verification handoff for protected sources, and automatic domain mirror failover
 
-## Build from Source
+</div>
+
+### In-App Screenshots
+
+<div align="center">
+    <img src="./docs/screenshots/portrait-history.png" alt="History — Portrait view" width="250"/>
+    <img src="./docs/screenshots/portrait-discover.png" alt="Discover — Portrait view" width="250"/>
+    <img src="./docs/screenshots/portrait-sources.png" alt="Sources — Portrait view" width="250"/>
+</div>
+
+<br>
+
+<div align="center">
+    <img src="./docs/screenshots/landscape-history.png" alt="History — Landscape view" width="400"/>
+    <img src="./docs/screenshots/landscape-discover.png" alt="Discover — Landscape view" width="400"/>
+</div>
+
+### Downloads
+
+Download the latest installers and companion mobile APK from **[GitHub Releases](https://github.com/maxleverup/kotatsu-desktop/releases/tag/v0.61.0)**:
+
+<div align="left">
+
+-   **Windows Installer (`.exe`):** [`KotatsuDesktop-Setup-v61.exe`](https://github.com/maxleverup/kotatsu-desktop/releases/download/v0.61.0/KotatsuDesktop-Setup-v61.exe) — standard installer bundling the desktop app, Java runtime, and parser bridge, with Start Menu & Desktop shortcuts, WebView2 check, and clean uninstaller.
+-   **Windows Portable (`.zip`):** [`KotatsuDesktop-Portable.zip`](https://github.com/maxleverup/kotatsu-desktop/releases/download/v0.61.0/KotatsuDesktop-Portable.zip) — extract and run anywhere; stores profile data locally in `data/`.
+-   **Android Companion (`.apk`):** [`KotatsuRedo-Android-v4.apk`](https://github.com/maxleverup/kotatsu-desktop/releases/download/v0.61.0/KotatsuRedo-Android-v4.apk) — companion Android build with pre-configured Wi-Fi LAN sync for seamless desktop/mobile reading progress handoff.
+
+</div>
+
+### Build from Source
+
+<div align="left">
 
 Prerequisites: Node.js 20+, Rust toolchain, JDK 17+, Gradle 8.13+, and Inno Setup 6 (for the Windows installer).
 
@@ -40,6 +71,33 @@ cd src-tauri
 cargo build --release
 cd ..
 
-# 4. Package Windows setup installer (requires KotatsuDesktop-Portable runtime layout)
+# 4. Build Windows Setup .exe installer
 powershell -ExecutionPolicy Bypass -File .\installer\build-installer.ps1
 ```
+
+</div>
+
+### License
+
+[![GNU GPLv3 Image](https://www.gnu.org/graphics/gplv3-127x51.png)](http://www.gnu.org/licenses/gpl-3.0.en.html)
+
+<div align="left">
+
+You may copy, distribute and modify the software as long as you track changes/dates in source files. Any modifications
+to or software including (via compiler) GPL-licensed code must also be made available under the GPL along with build &
+install instructions.
+
+</div>
+
+### DMCA disclaimer
+
+<div align="left">
+
+The developers of this application do not have any affiliation with the content available in the app and does not store
+or distribute any content. This application should be considered a web browser, all content that can be found using this
+application is freely available on the Internet. All DMCA takedown requests should be sent to the owners of the website
+where the content is hosted.
+
+</div>
+
+</div>
