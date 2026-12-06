@@ -29,6 +29,8 @@ Kotatsu Green project, featuring built-in online sources and automatic Wi-Fi syn
     <img src="./docs/screenshots/portrait-history.png" alt="History — Portrait view" width="250"/>
     <img src="./docs/screenshots/portrait-discover.png" alt="Discover — Portrait view" width="250"/>
     <img src="./docs/screenshots/portrait-sources.png" alt="Sources — Portrait view" width="250"/>
+    <img src="./docs/screenshots/portrait-detail.png" alt="Manga Detail — Portrait view" width="250"/>
+    <img src="./docs/screenshots/portrait-reader.png" alt="Reader — Portrait view" width="250"/>
 </div>
 
 <br>
