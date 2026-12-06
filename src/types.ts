@@ -1,0 +1,46 @@
+// src/types.ts — TypeScript / React WebView2 / Windows
+export const tabs = {history:'Lịch sử',favourites:'Yêu thích',explore:'Khám phá',sources:'Nguồn',bookmarks:'Dấu trang',statistics:'Thống kê',settings:'Cài đặt'} as const;
+export type NavTab = keyof typeof tabs;
+export type TagItem = {key:string;title:string};
+export type ExploreIntent={id:number;source:string;tags?:TagItem[];query?:string};
+export type FilterCapabilities={multipleTags:boolean;tagsExclusion:boolean;search:boolean;searchWithFilters:boolean;authorSearch:boolean;year?:boolean;yearRange?:boolean;originalLocale?:boolean};
+
+export type MangaSeed = {id:string;title:string;source:string;url:string;publicUrl:string;coverUrl?:string;largeCoverUrl?:string;coverHandle?:string;mangaHandle?:string;authors?:string[];tags?:TagItem[];state?:string;rating?:number;altTitles?:string[];contentRating?:string;chaptersCount?:number};
+export type ChapterCountItem = {id:string;mangaHandle:string;status:'ok'|'blocked'|'timeout'|'error';chaptersCount?:number};
+export type ChapterItem = {id:string;title?:string;chapterHandle:string;number?:number;branch?:string;uploadDate?:number;scanlator?:string};
+export type MangaDetail = MangaSeed & {description?:string;chapters:ChapterItem[]};
+export type Resume = {chapterId?:string;page?:number;scroll?:number;fromBookmark?:boolean};
+export type DetailSession = {viewId:number;requestId:number;originTab:NavTab;seed:MangaSeed;resume?:Resume;detail?:MangaDetail;loading:boolean;error?:string};
+export type ReaderSession = {sessionId:number;manga:MangaDetail;seed:MangaSeed;chapterIndex:number;chapters:ChapterItem[];initialPage:number;initialScroll:number;bookmarkStart?:boolean;incognito?:boolean};
+export type AlternativeSortOrder = 'BEST_MATCH'|'MOST_CHAPTERS'|'CLOSEST_CHAPTER_COUNT';
+export type Alternatives={items:(MangaSeed&{matchScore:number;coverMatch?:boolean})[];searchedSources:number;failedSources:number};
+export type Related={items:(MangaSeed&{matchScore?:number;matchReason?:string})[];strategy:'related'|'tags'|'multi_source';searchedSources?:number};
+export type Region = {left:number;top:number;right:number;bottom:number};
+export type EraseBand = Pick<Region,'top'|'bottom'>;
+export type PageImagePayload = {status:'visible'|'masked'|'hidden';width?:number;height?:number;sourceWidth?:number;sourceHeight?:number;dataUrl?:string;mime?:string;isBlobUrl?:boolean;bands:EraseBand[];patches:Region[]};
+export type LanPeerInfo = {app:string;alias:string;version:string;deviceModel:string;deviceType:string;fingerprint:string;port:number;protocol:string;historyCount:number;latestUpdatedAt:number;announcement?:boolean;ip?:string;lastSeenAt?:number;manual?:boolean};
+export type LanSyncStatus = {enabled:boolean;local:LanPeerInfo;localIps:string[];peers:LanPeerInfo[];manualPeers:string[];lastSyncAt:number;lastSyncSummary:string};
+export type LanSyncRunResult = {syncedPeers:number;applied:number;peers:LanPeerInfo[];summary:string};
+export type ReaderSettings = {
+  theme_mode:'dark'|'light'; accent_preset:'sky'|'coral'|'emerald'|'lavender'|'amber';
+  reader_mode:'WEBTOON'|'LTR'|'RTL'|'DOUBLE'; reader_fit:'width'|'contain'|'height'|'original';
+  reader_bg:'black'|'dark'|'gray'|'paper'|'white'; reader_zoom:number; reader_max_width:number;
+  reader_gaps:boolean; reader_gap_size:number; reader_scroll_step:number; reader_brightness:number; reader_contrast:number;
+  reader_invert:boolean; reader_grayscale:boolean; reader_preload_pages:number; reader_concurrency:number; reader_tap_zones:boolean;
+  chapters_reverse:boolean; reader_hud_pinned:boolean; reader_wipe_gesture:boolean; reader_infinite_scroll:boolean;
+  grid_density:'compact'|'medium'|'large'; grid_columns:number; view_mode:'grid'|'list'; show_progress_badge:boolean; show_chapters_badge:boolean; show_nsfw_badge:boolean; blur_nsfw_covers:boolean; remember_window_bounds:boolean;
+  app_language:import('./i18nData').AppLanguage; onboarding_completed:boolean; reader_guide_seen:boolean;
+  source_languages:string[]; hide_unreachable_sources:boolean; hide_broken_sources:boolean; explore_global_default:boolean; track_history:boolean;
+  lan_sync_enabled:boolean;
+  reader_shortcuts:import('./shortcuts').ReaderShortcuts;
+};
+export type SourceProbeItem = import('./sourceHealth').SourceHealthUpdate;
+export type SourceProbeResult = {results:SourceProbeItem[]};
+export type GlobalSearchGroup = {source:string;title:string;locale?:string;items:MangaSeed[]};
+export type GlobalSearchResult = {searched:number;reachable:number;unreachableSources:string[];groups:GlobalSearchGroup[];results:SourceProbeItem[]};
+export type DiscoverWindow = 'day'|'week'|'month';
+export type DiscoverContentType = 'MANGA'|'MANHWA'|'MANHUA';
+export type DiscoverRow = {id:string;kind:'for_you'|'category'|'like'|'new_finds';title:string;subtitle?:string;items:MangaSeed[]};
+export type DiscoverForYouResult = {genres:string[];rows:DiscoverRow[];more:MangaSeed[]};
+export type DiscoverRankedItem = {rank:number;manga:MangaSeed};
+export type DiscoverTopResult = {genres:string[];window:DiscoverWindow;items:DiscoverRankedItem[]};

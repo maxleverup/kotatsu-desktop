@@ -1,0 +1,412 @@
+// src/components/MangaDetailView.tsx — React / WebView2 / Windows
+import {VerifyHandoffButton,isVerificationError} from './VerifyHandoffButton';
+import {useEffect,useId,useLayoutEffect,useRef,useState,type PointerEvent as ReactPointerEvent} from 'react';
+import {save} from '@tauri-apps/plugin-dialog';
+import {ArrowLeft,ArrowLeftRight,ArrowUpDown,Bookmark,Check,ChevronDown,ExternalLink,Eye,EyeOff,Globe,Heart,HeartOff,Layers,LayoutGrid,Link2,List,MoreVertical,Pencil,Play,RefreshCw,Search,Share2,Star,Trash2} from 'lucide-react';
+import {api,type Category,type MangaOverride} from '../api';
+import {tabs,type ChapterItem,type DetailSession,type MangaDetail,type MangaSeed,type Resume,type TagItem} from '../types';
+import {cleanDescription,dedupeTags,formatReadingTime} from '../utils';
+import {useI18n} from '../i18n';
+import {LanguageFlag} from './LanguageFlag';
+import {languageLabel} from '../sourceLanguages';
+import {CoverImage} from './CoverImage';
+import {DiscoveryShelf,type DiscoveryKind,type DiscoveryTrigger} from './DiscoveryShelf';
+import {SourceFavicon} from './SourceFavicon';
+import {getChapterStatusMap} from '../readChapters';
+import {useBackHandler} from '../backNavigation';
+
+export const chapterName=(c:ChapterItem)=>c.title||`Chương ${c.number??'—'}`;
+
+type Props={
+ active:boolean;
+ chapterCounts?:import('../chapterFilter').ChapterCounts;
+ sourceTitle?:string;
+ sourceTitles?:ReadonlyMap<string,string>;
+ readChapterIds:ReadonlySet<string>;
+ dismissedKeys?:ReadonlySet<string>;
+ override?:MangaOverride;
+ onSaveOverride:(title:string|null,coverUrl:string|null,contentRating:string|null)=>Promise<void>;
+ onReplaceSource:(candidate:MangaSeed)=>Promise<void>;
+ onNotInterested:()=>Promise<void>;
+ onOpenSource:(source:string)=>void;
+ onOpenTag:(source:string,tag:TagItem)=>void;
+ onOpenAuthor:(source:string,author:string)=>void;
+ showNsfwBadge?:boolean;
+ showChaptersBadge?:boolean;
+ session:DetailSession;
+ previousTitle?:string;
+ sources:string[];
+ locale?:string;
+ onOpenCandidate:(m:MangaSeed)=>void;
+ onFindSimilar?:(title:string)=>void;
+ bookmarkUsed:boolean;
+ categories:Category[];
+ favouriteCategoryIds:string[];
+ historyResume?:Resume;
+ historyPercent?:number;
+ bookmarkedChapters:Set<string>;
+ chaptersReverse:boolean;
+ onToggleReverse:()=>void;
+ onBack:()=>void;
+ onRetry:()=>void;
+ onRefresh:()=>void;
+ onSetCategories:(ids:string[])=>Promise<void>;
+ onCreateCategory:(title:string)=>Promise<void>;
+ onRemoveHistory?:()=>Promise<void>;
+ onOpenReader:(detail:MangaDetail,chapterIndex:number,initialPage:number,initialScroll:number,bookmarkStart:boolean,incognito?:boolean)=>void;
+};
+
+const status:Record<string,string>={ONGOING:'Đang tiến hành',FINISHED:'Hoàn thành',ABANDONED:'Ngừng phát hành',PAUSED:'Tạm dừng',HIATUS:'Tạm dừng',UPCOMING:'Sắp phát hành',RESTRICTED:'Hạn chế'};
+const date=new Intl.DateTimeFormat('vi-VN',{day:'numeric',month:'short',year:'numeric'});
+
+export function MangaDetailView(p:Props){
+ const {t:tr,langLabel,filterLabel}=useI18n();
+ const {session,override}=p,d=session.detail;
+ const raw={...session.seed,...d,coverHandle:d?.coverHandle??session.seed.coverHandle,coverUrl:d?.coverUrl??session.seed.coverUrl};
+ const m:MangaSeed={
+  ...raw,
+  title:override?.title||raw.title,
+  coverUrl:override?.coverUrl||raw.coverUrl,
+  largeCoverUrl:override?.coverUrl?override.coverUrl:raw.largeCoverUrl,
+  coverHandle:override?.coverUrl?undefined:raw.coverHandle,
+  contentRating:override?.contentRating||raw.contentRating,
+ };
+ const [readFilter,setReadFilter]=useState('all');
+ const [query,Q]=useState(''),[branch,B]=useState<string|null>(null),[grid,G]=useState(false),[expanded,E]=useState(false),[manager,M]=useState(false),[title,T]=useState(''),[busy,S]=useState(false),[error,F]=useState(''),[note,N]=useState(''),[backdrop,setBackdrop]=useState<string>(),[search,showSearch]=useState(false),[menu,showMenu]=useState(false),[onlyBookmarked,setOnlyBookmarked]=useState(false),[scrolled,setScrolled]=useState(false);
+ const [discoveryTrigger,setDiscoveryTrigger]=useState<DiscoveryTrigger>(),discovery=useRef<HTMLDivElement>(null),infoPaneRef=useRef<HTMLElement>(null);
+ const [detailMenuOpen,setDetailMenuOpen]=useState(false),detailMenuRef=useRef<HTMLDivElement>(null),detailMenuBtn=useRef<HTMLButtonElement>(null);
+ const [readMenuOpen,setReadMenuOpen]=useState(false),readMenuRef=useRef<HTMLDivElement>(null),readMenuBtn=useRef<HTMLButtonElement>(null);
+ const [editOpen,setEditOpen]=useState(false),[editTitle,setEditTitle]=useState(''),[editCover,setEditCover]=useState(''),[editRating,setEditRating]=useState('');
+ const [portrait,setPortrait]=useState(()=>typeof window!=='undefined'?window.matchMedia('(aspect-ratio < 1/1)').matches:true);
+ const [drawer,setDrawer]=useState(false),sheet=useRef<HTMLElement>(null),handle=useRef<HTMLButtonElement>(null),dockHeaderRef=useRef<HTMLElement>(null),sheetId=useId();
+ const swipe=useRef<{id:number;startY:number;lastY:number;lastT:number;vy:number;moved:boolean}|null>(null),suppressClick=useRef(false);
+ const prewarmedRef=useRef(new Set<string>());
+ const modal=portrait&&drawer&&p.active;
+
+ useEffect(()=>{
+  const mq=window.matchMedia('(aspect-ratio < 1/1)');
+  const sync=()=>{setPortrait(mq.matches);if(!mq.matches)setDrawer(false);};
+  sync();
+  mq.addEventListener('change',sync);
+  return()=>mq.removeEventListener('change',sync);
+ },[]);
+ useEffect(()=>{if(!p.active){setDrawer(false);setDetailMenuOpen(false);setReadMenuOpen(false);}},[p.active]);
+ useBackHandler(p.active&&(detailMenuOpen||readMenuOpen),100,()=>{setDetailMenuOpen(false);setReadMenuOpen(false);});
+ useBackHandler(p.active&&(modal||editOpen||manager),75,()=>{if(modal)setDrawer(false);else if(editOpen)setEditOpen(false);else M(false);});
+ useEffect(()=>{
+  if(!detailMenuOpen||!p.active)return;
+  detailMenuRef.current?.querySelector<HTMLButtonElement>('[role=menuitem]:not(:disabled)')?.focus();
+  const outside=(e:globalThis.PointerEvent)=>{if(e.target instanceof Node&&!detailMenuRef.current?.contains(e.target))setDetailMenuOpen(false);};
+  const escape=(e:KeyboardEvent)=>{
+   if(e.key==='Escape'){
+    e.preventDefault();e.stopImmediatePropagation();
+    setDetailMenuOpen(false);detailMenuBtn.current?.focus();
+   }
+  };
+  document.addEventListener('pointerdown',outside);
+  window.addEventListener('keydown',escape,true);
+  return()=>{document.removeEventListener('pointerdown',outside);window.removeEventListener('keydown',escape,true);};
+ },[detailMenuOpen,p.active]);
+ useEffect(()=>{
+  if(!readMenuOpen||!p.active)return;
+  readMenuRef.current?.querySelector<HTMLButtonElement>('[role=menuitem]:not(:disabled)')?.focus();
+  const outside=(e:globalThis.PointerEvent)=>{if(e.target instanceof Node&&!readMenuRef.current?.contains(e.target))setReadMenuOpen(false);};
+  const escape=(e:KeyboardEvent)=>{
+   if(e.key==='Escape'){
+    e.preventDefault();e.stopImmediatePropagation();
+    setReadMenuOpen(false);readMenuBtn.current?.focus();
+   }
+  };
+  document.addEventListener('pointerdown',outside);
+  window.addEventListener('keydown',escape,true);
+  return()=>{document.removeEventListener('pointerdown',outside);window.removeEventListener('keydown',escape,true);};
+ },[readMenuOpen,p.active]);
+ useEffect(()=>{
+  if(!modal)return;
+  handle.current?.focus();
+  const key=(e:KeyboardEvent)=>{
+   if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();setDrawer(false);handle.current?.focus();}
+   if(e.key!=='Tab')return;
+   const nodes=Array.from(sheet.current?.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex="0"]')??[]);
+   const left=nodes[0],right=nodes.at(-1);
+   if(!left||!right)return;
+   const current=document.activeElement;
+   if(!sheet.current?.contains(current)||(e.shiftKey?current===left:current===right)){
+    e.preventDefault();(e.shiftKey?right:left).focus();
+   }
+  };
+  const keepFocus=(e:FocusEvent)=>{if(e.target instanceof Node&&!sheet.current?.contains(e.target))handle.current?.focus();};
+  window.addEventListener('keydown',key,true);window.addEventListener('focusin',keepFocus);
+  return()=>{window.removeEventListener('keydown',key,true);window.removeEventListener('focusin',keepFocus);};
+ },[modal]);
+
+ const clearSwipeDrag=()=>{
+  const card=sheet.current;
+  if(!card)return;
+  card.removeAttribute('data-dragging');
+  card.style.setProperty('--sheet-drag','0px');
+ };
+ const moveSwipe=(e:ReactPointerEvent<HTMLButtonElement>)=>{
+  const st=swipe.current;
+  if(!st||st.id!==e.pointerId)return;
+  const now=performance.now();
+  const dt=now-st.lastT;
+  if(dt>0)st.vy=(e.clientY-st.lastY)/dt;
+  st.lastY=e.clientY;
+  st.lastT=now;
+  const dy=e.clientY-st.startY;
+  if(!st.moved&&Math.abs(dy)<=3)return;
+  st.moved=true;
+  const card=sheet.current;
+  if(!card)return;
+  card.setAttribute('data-dragging','true');
+  const clamped=modal?(dy>=0?dy:dy*0.2):(dy<=0?dy:dy*0.2);
+  card.style.setProperty('--sheet-drag',`${clamped}px`);
+ };
+ const finishSwipe=(e:ReactPointerEvent<HTMLButtonElement>,cancel=false)=>{
+  const start=swipe.current;if(start?.id!==e.pointerId)return;swipe.current=null;
+  clearSwipeDrag();
+  if(!start.moved)return;
+  suppressClick.current=true;
+  if(cancel)return;
+  const dy=e.clientY-start.startY;
+  if(Math.abs(start.vy)>=0.35){setDrawer(start.vy<0);}
+  else if(Math.abs(dy)>=28){setDrawer(dy<0);}
+ };
+ const bookmark=!p.bookmarkUsed&&session.resume?.fromBookmark?session.resume:undefined;
+ const tags=dedupeTags(m.tags?.length?m.tags:session.seed.tags??[]);
+ const desc=cleanDescription(d?.description),resume=bookmark??p.historyResume??(session.resume?.fromBookmark?undefined:session.resume);
+ const all=(d?.chapters??[]).map((c,i)=>({c,i}));
+ const branches=[...new Set(all.map(({c})=>c.branch??''))];
+ const sorted=[...all].sort((a,b)=>(a.c.number??Infinity)-(b.c.number??Infinity)||a.i-b.i);
+ const historyIndex=sorted.findIndex(({c})=>c.id===p.historyResume?.chapterId);
+ const historyProgress=typeof p.historyPercent==='number'&&Number.isFinite(p.historyPercent)?Math.min(1,Math.max(0,p.historyPercent)):undefined;
+ const match=sorted.find(row=>row.c.id===resume?.chapterId),first=match??sorted.find(({c})=>branch===null||(c.branch??'')===branch);
+ useEffect(()=>{
+  const ch=first?.c;
+  if(!p.active||!d||!ch?.chapterHandle||prewarmedRef.current.has(ch.chapterHandle))return;
+  const handle=ch.chapterHandle;
+  const startPage=ch.id===resume?.chapterId?Math.max(0,Math.trunc(resume.page??0)):0;
+  let live=true;
+  const timer=window.setTimeout(()=>{
+   if(!live||prewarmedRef.current.has(handle))return;
+   prewarmedRef.current.add(handle);
+   void api.pages(handle).then(list=>{
+    if(!live||!list.length)return;
+    const from=Math.min(startPage,list.length-1);
+    const slice=list.slice(from,from+4).map(item=>item.pageHandle);
+    if(slice.length)void api.prefetch(slice,true).catch(()=>{});
+   }).catch(()=>{prewarmedRef.current.delete(handle);});
+  },240);
+  return()=>{live=false;window.clearTimeout(timer);};
+ },[p.active,d,first?.c.chapterHandle,first?.c.id,resume?.chapterId,resume?.page]);
+ useLayoutEffect(()=>{
+  const card=sheet.current;
+  if(!portrait||!card)return;
+  const syncPeek=()=>{
+   const peek=(handle.current?.offsetHeight??24)+(dockHeaderRef.current?.offsetHeight??50);
+   if(peek>0)card.style.setProperty('--sheet-peek',`${peek}px`);
+  };
+  syncPeek();
+  if(typeof ResizeObserver==='undefined')return;
+  const ro=new ResizeObserver(syncPeek);
+  if(handle.current)ro.observe(handle.current);
+  if(dockHeaderRef.current)ro.observe(dockHeaderRef.current);
+  return()=>ro.disconnect();
+ },[portrait,modal,first,d]);
+ const open=(chapter:ChapterItem,incognito=false)=>{if(!d)return;setDrawer(false);setReadMenuOpen(false);const chapters=sorted.map(row=>row.c).filter(c=>(c.branch??'')===(chapter.branch??''));const keep=!incognito&&chapter.id===resume?.chapterId;p.onOpenReader({...d,...m,chapters},chapters.indexOf(chapter),keep?resume?.page??0:0,keep?resume?.scroll??0:0,keep&&!!bookmark,incognito);};
+ const statuses=getChapterStatusMap(sorted.map(({c})=>c),match?.c.id,p.readChapterIds,p.historyResume?.chapterId??(!bookmark?match?.c.id:undefined));
+ const term=query.normalize('NFKC').trim().toLocaleLowerCase('vi');
+ const found=sorted.filter(({c})=>{
+  const st=statuses.get(c.id);
+  return (branch===null||(c.branch??'')===branch)&&(!onlyBookmarked||p.bookmarkedChapters.has(c.id))&&
+   (readFilter==='all'||(readFilter==='unread'?st==='unread':st==='read'))&&
+   [chapterName(c),c.number,c.branch,c.scanlator].join(' ').normalize('NFKC').toLocaleLowerCase('vi').includes(term);
+ });if(p.chaptersReverse)found.reverse();
+ const authors=[...new Set(m.authors?.map(a=>a.trim()).filter(a=>a&&!/^đang cập nhật$/i.test(a)))];
+ const run=async(fn:()=>Promise<void>)=>{S(true);F('');N('');try{await fn();}catch(e){F(String(e));}finally{S(false);}};
+ const removeFavourite=()=>void run(async()=>{await p.onSetCategories([]);M(false);N('Đã xóa khỏi danh sách yêu thích.');});
+ const back=`Quay lại ${p.previousTitle??tabs[session.originTab]}`;
+
+ const triggerDiscovery=(kind:DiscoveryKind)=>{
+  setDetailMenuOpen(false);
+  setDiscoveryTrigger(prev=>({kind,seq:(prev?.seq??0)+1}));
+  requestAnimationFrame(()=>discovery.current?.scrollIntoView({behavior:'smooth',block:'nearest'}));
+ };
+ const openEdit=()=>{
+  setDetailMenuOpen(false);
+  setEditTitle(override?.title??raw.title);
+  setEditCover(override?.coverUrl??'');
+  setEditRating(override?.contentRating??'');
+  setEditOpen(true);
+ };
+ const createShortcut=()=>void run(async()=>{
+  setDetailMenuOpen(false);
+  const safeName=(m.title.replace(/[<>:"/\\|?*\x00-\x1f]+/g,' ').trim().slice(0,80)||'Kotatsu Manga');
+  const chosen=await save({
+   defaultPath:`${safeName}.lnk`,
+   filters:[{name:'Lối tắt Kotatsu (.lnk)',extensions:['lnk']},...(m.publicUrl?[{name:'Lối tắt trang web (.url)',extensions:['url']}]:[])],
+  });
+  if(!chosen)return;
+  await api.createShortcut(chosen,m.source,m.id,m.title,m.publicUrl||undefined);
+  N('Đã tạo lối tắt truyện.');
+ });
+ const shareLink=()=>void run(async()=>{
+  if(!m.publicUrl)return;
+  await navigator.clipboard.writeText(m.publicUrl);
+  N('Đã sao chép liên kết truyện.');
+ });
+
+ const sourceLabel=p.sourceTitle??m.source;
+ const chapterTotal=d?all.length:m.chaptersCount;
+ const ratingValue=m.rating!=null&&m.rating>=0?Math.max(0,Math.min(1,m.rating)):undefined;
+ const filledStars=ratingValue!==undefined?Math.round(ratingValue*5):0;
+ const longDesc=desc.length>4||desc.join(' ').length>420;
+ const selectChapterTab=(nextGrid:boolean,nextBookmark:boolean)=>{
+  G(nextGrid);setOnlyBookmarked(nextBookmark);
+  if(portrait&&!modal)setDrawer(true);
+ };
+
+ return <article aria-label="Chi tiết" className={`detail-split${portrait?' is-portrait':''}`} data-drawer={portrait?(modal?'open':'collapsed'):'landscape'}>
+ <section ref={infoPaneRef} className="detail-info-pane" aria-label="Thông tin truyện" tabIndex={0} inert={modal} onScroll={e=>setScrolled(e.currentTarget.scrollTop>42)}>
+ <div className="detail-backdrop" data-loaded={backdrop?'true':undefined} data-nsfw={['ADULT','PORNOGRAPHIC'].includes(m.contentRating??'')?'true':undefined} aria-hidden="true" style={backdrop?{backgroundImage:`url(${JSON.stringify(backdrop)})`}:undefined}/>
+ <header className="detail-floating-topbar" data-scrolled={scrolled?'true':undefined}>
+  <button type="button" className="icon-button detail-top-back" aria-label={back} title={back} onClick={p.onBack}><ArrowLeft aria-hidden="true"/></button>
+  <div className="detail-tools">
+   {m.publicUrl&&<button type="button" className="icon-button" aria-label="Chia sẻ liên kết" title="Sao chép liên kết" onClick={shareLink}><Share2 aria-hidden="true"/></button>}
+   <button type="button" className="icon-button" aria-label="Làm mới" title="Làm mới" disabled={session.loading} onClick={p.onRefresh}><RefreshCw aria-hidden="true"/></button>
+   <div className="library-menu-wrap detail-menu-wrap" ref={detailMenuRef}>
+    <button ref={detailMenuBtn} type="button" className="icon-button" aria-label="Tùy chọn truyện" title="Tùy chọn truyện" aria-haspopup="menu" aria-expanded={detailMenuOpen} onClick={()=>setDetailMenuOpen(v=>!v)}><MoreVertical aria-hidden="true"/></button>
+    {detailMenuOpen&&<div className="library-menu-popover detail-overflow-menu" role="menu" aria-label="Tùy chọn truyện" onKeyDown={e=>{
+     if(!['ArrowDown','ArrowUp','Home','End'].includes(e.key))return;
+     const items=Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role=menuitem]:not(:disabled)'));
+     const idx=items.indexOf(document.activeElement as HTMLButtonElement);
+     const next=e.key==='Home'?0:e.key==='End'?items.length-1:(idx+items.length+(e.key==='ArrowDown'?1:-1))%items.length;
+     e.preventDefault();items[next]?.focus();
+    }}>
+     <button type="button" role="menuitem" onClick={openEdit}><Pencil size={16} aria-hidden="true"/>Chỉnh sửa</button>
+     <button type="button" role="menuitem" onClick={()=>{setDetailMenuOpen(false);if(p.onFindSimilar)p.onFindSimilar(m.title);else triggerDiscovery('related');}}><Layers size={16} aria-hidden="true"/>Tìm truyện giống nhau</button>
+     <button type="button" role="menuitem" onClick={()=>triggerDiscovery('replace')}><ArrowLeftRight size={16} aria-hidden="true"/>Thay thế nguồn</button>
+     <button type="button" role="menuitem" disabled={!m.publicUrl} onClick={()=>{setDetailMenuOpen(false);void run(()=>api.openWeb(m.publicUrl));}}><ExternalLink size={16} aria-hidden="true"/>Mở trên trình duyệt</button>
+     <button type="button" role="menuitem" onClick={createShortcut}><Link2 size={16} aria-hidden="true"/>Tạo lối tắt</button>
+     {p.favouriteCategoryIds.length>0&&<button type="button" role="menuitem" disabled={busy} onClick={()=>{setDetailMenuOpen(false);removeFavourite();}}><HeartOff size={16} aria-hidden="true"/>Xóa khỏi yêu thích</button>}
+     <button type="button" role="menuitem" onClick={()=>{setDetailMenuOpen(false);void run(p.onNotInterested);}}><EyeOff size={16} aria-hidden="true"/>Không quan tâm</button>
+    </div>}
+   </div>
+  </div>
+ </header>
+ {error&&<p role="alert" className="error">{error}</p>}
+ {note&&<p role="status" className="muted">{note}</p>}
+ <div className="detail-hero">
+  <CoverImage manga={m} preferLarge onLoaded={setBackdrop} badge={p.showNsfwBadge!==false&&['ADULT','PORNOGRAPHIC'].includes(m.contentRating??'')?'18+':undefined}/>
+  <div>
+   <h1>{m.title}</h1>
+   {!!m.altTitles?.length&&<p className="muted alt-title">{m.altTitles.join(' · ')}</p>}
+   <div className="fav-actions">
+    <button className="fav-pill" aria-expanded={manager} onClick={()=>M(!manager)}><Heart/>{p.favouriteCategoryIds.length?tr('detail.inFavourite'):tr('detail.addFavourite')}<ChevronDown/></button>
+    {p.favouriteCategoryIds.length>0&&<button type="button" className="icon-button fav-remove-btn" disabled={busy} title={tr('detail.removeFavourite')} aria-label={tr('detail.removeFavourite')} onClick={removeFavourite}><Trash2 size={16} aria-hidden="true"/></button>}
+   </div>
+  </div>
+ </div>
+ {editOpen&&<section className="section-panel settings-fields detail-edit-panel" aria-label="Chỉnh sửa thông tin truyện">
+  <h2>Chỉnh sửa thông tin</h2>
+  <form className="settings-fields" onSubmit={e=>{
+   e.preventDefault();
+   void run(async()=>{
+    const nextTitle=editTitle.trim()&&editTitle.trim()!==raw.title?editTitle.trim():null;
+    await p.onSaveOverride(nextTitle,editCover.trim()||null,editRating||null);
+    setEditOpen(false);
+    N('Đã lưu chỉnh sửa cục bộ.');
+   });
+  }}>
+   <label>Tên hiển thị<input aria-label="Tên hiển thị" maxLength={300} value={editTitle} onChange={e=>setEditTitle(e.target.value)}/></label>
+   <label>Ảnh bìa tùy chỉnh (URL)<input aria-label="Ảnh bìa tùy chỉnh" maxLength={2048} placeholder="Mặc định theo nguồn" value={editCover} onChange={e=>setEditCover(e.target.value)}/></label>
+   <label>Mức nội dung<select aria-label="Mức nội dung" value={editRating} onChange={e=>setEditRating(e.target.value)}>
+    <option value="">Mặc định theo nguồn</option>
+    <option value="SAFE">Mọi lứa tuổi</option>
+    <option value="SUGGESTIVE">Gợi cảm</option>
+    <option value="ADULT">18+</option>
+   </select></label>
+   <div className="toolbar">
+    <button type="submit" className="primary" disabled={busy}>Lưu</button>
+    <button type="button" disabled={busy||!override} onClick={()=>void run(async()=>{await p.onSaveOverride(null,null,null);setEditOpen(false);N('Đã đặt về mặc định của nguồn.');})}>Đặt về mặc định</button>
+    <button type="button" onClick={()=>setEditOpen(false)}>Hủy</button>
+   </div>
+  </form>
+ </section>}
+ {manager&&<section className="section-panel" aria-label="Danh mục"><div className="toolbar">{p.categories.map(c=><label key={c.category_id}><input type="checkbox" disabled={busy} checked={p.favouriteCategoryIds.includes(c.category_id)} onChange={e=>{const ids=p.favouriteCategoryIds.filter(i=>i!==c.category_id);if(e.target.checked)ids.push(c.category_id);void run(()=>p.onSetCategories(ids));}}/> {c.title}</label>)}</div><form className="toolbar" onSubmit={e=>{e.preventDefault();void run(async()=>{await p.onCreateCategory(title);T('');});}}><input aria-label="Tên danh mục mới" placeholder="Tên danh mục mới" value={title} onChange={e=>T(e.target.value)} maxLength={80}/><button disabled={busy||!title.trim()}>Tạo danh mục</button>{p.favouriteCategoryIds.length>0&&<button type="button" disabled={busy} onClick={removeFavourite}><HeartOff size={15} aria-hidden="true"/>Xóa khỏi yêu thích</button>}</form></section>}
+ <dl className="detail-info-card">
+  <dt>Nguồn</dt>
+  <dd className="detail-source-chip"><SourceFavicon source={m.source} title={sourceLabel} size="sm"/><button type="button" className="detail-link detail-source-name" title={`Mở nguồn ${sourceLabel}`} data-source-link={m.source} onClick={()=>p.onOpenSource(m.source)}>{sourceLabel}</button></dd>
+  <dt>Tác giả</dt>
+  <dd className="detail-authors">{authors.length?authors.map(a=><button key={a} type="button" className="detail-link" title={`Tìm theo tên: ${a}`} onClick={()=>p.onOpenAuthor(m.source,a)}>{a}</button>):<span className="detail-accent-muted">Đang cập nhật</span>}</dd>
+  {!!p.locale?.trim()&&<><dt>Bản dịch</dt><dd className="detail-translation"><LanguageFlag locale={p.locale}/><span>{langLabel(p.locale)}</span></dd></>}
+  <dt>Đánh giá</dt>
+  <dd aria-label={ratingValue!==undefined?`Đánh giá ${Math.round(ratingValue*100)}%`:'Chưa có đánh giá'} title={ratingValue!==undefined?`${Math.round(ratingValue*100)}%`:'Chưa có đánh giá'}>
+   <span className="detail-stars" aria-hidden="true">{[1,2,3,4,5].map(n=><Star key={n} size={15} className={n<=filledStars?'filled':undefined}/>)}</span>
+  </dd>
+  {m.state&&<><dt>Trạng thái</dt><dd>{filterLabel(m.state)}</dd></>}
+  {chapterTotal!==undefined&&<><dt>Số chương</dt><dd>{historyIndex>=0&&sorted.length?`Chương ${historyIndex+1} / ${sorted.length}`:`${chapterTotal} chương`}{chapterTotal>0?` (${formatReadingTime(chapterTotal)})`:''}</dd></>}
+  {historyProgress!==undefined&&<><dt>Tiến độ</dt><dd className="detail-reading-progress"><progress aria-label="Tiến độ toàn truyện" value={historyProgress} max={1}/><span className="detail-progress-pct">{Math.round(historyProgress*100)}%</span></dd></>}
+ </dl>
+ <section className="detail-desc" aria-label={tr('detail.description')}>
+  <h2>{tr('detail.description')}</h2>
+  {session.loading&&!desc.length?<p className="muted">{tr('common.loading')}</p>:desc.length?<>
+   <div className={!expanded&&longDesc?'detail-desc-clamped':undefined}>{(expanded?desc:desc.slice(0,4)).map((text,i)=><p key={i}>{text}</p>)}</div>
+   {longDesc&&<button type="button" className="detail-link detail-desc-more" onClick={()=>E(!expanded)}>{expanded?tr('detail.less'):tr('detail.more')}</button>}
+  </>:<p className="muted">Chưa có mô tả</p>}
+  {!!tags.length&&<div className="toolbar detail-tags" aria-label="Thể loại">{tags.map(t=><button type="button" className="chip chip-action" data-tag-key={t.key} key={JSON.stringify([t.key,t.title])} disabled={!t.key} title={!t.key?'Nguồn chưa hỗ trợ lọc thể loại này':undefined} onClick={()=>p.onOpenTag(m.source,t)}>{t.title}</button>)}</div>}
+ </section>
+ <div ref={discovery}>
+  <DiscoveryShelf active={p.active} manga={m} sourceTitle={sourceLabel} sourceTitles={p.sourceTitles} handle={d?.mangaHandle} detailLoaded={!!d} chapterCounts={p.chapterCounts} referenceChapters={chapterTotal} locale={p.locale} sources={p.sources} dismissedKeys={p.dismissedKeys} showChaptersBadge={p.showChaptersBadge} triggerRequest={discoveryTrigger} onOpen={p.onOpenCandidate} onReplace={p.onReplaceSource}/>
+ </div>
+ </section>
+ {portrait&&<div className="detail-sheet-scrim" data-open={modal?'true':'false'} aria-hidden="true" onClick={()=>{if(modal){setDrawer(false);handle.current?.focus();}}}/>}
+ <section ref={sheet} className="detail-chapters-card" aria-label="Danh sách chương" role={modal?'dialog':undefined} aria-modal={modal||undefined}>
+ {portrait&&<button ref={handle} type="button" className="detail-sheet-handle" aria-label="Danh sách chương" title={d?`Danh sách chương (${all.length})`:'Danh sách chương'} aria-expanded={modal} aria-controls={sheetId}
+   onPointerDown={e=>{suppressClick.current=false;if(e.isPrimary&&e.button===0){const now=performance.now();swipe.current={id:e.pointerId,startY:e.clientY,lastY:e.clientY,lastT:now,vy:0,moved:false};try{e.currentTarget.setPointerCapture(e.pointerId);}catch{}}}}
+   onPointerMove={moveSwipe}
+   onPointerUp={e=>finishSwipe(e,false)}
+   onPointerCancel={e=>finishSwipe(e,true)}
+   onLostPointerCapture={()=>{swipe.current=null;clearSwipeDrag();}}
+   onClick={e=>{if(e.detail!==0&&suppressClick.current){suppressClick.current=false;return;}setDrawer(v=>!v);}}>
+   <span className="detail-drag-pill"/>
+ </button>}
+ <header ref={dockHeaderRef} className="chapters-header">
+  <div className="chapter-tabs" role="toolbar" aria-label="Chế độ xem chương">
+   <button type="button" className="icon-button" aria-label="Dạng danh sách" title="Danh sách chương" aria-pressed={!grid&&!onlyBookmarked} onClick={()=>selectChapterTab(false,false)}><List aria-hidden="true"/></button>
+   <button type="button" className="icon-button" aria-label="Dạng lưới" title="Lưới chương" aria-pressed={grid&&!onlyBookmarked} onClick={()=>selectChapterTab(true,false)}><LayoutGrid aria-hidden="true"/></button>
+   <button type="button" className="icon-button" aria-label="Lọc dấu trang" title="Chương đã đánh dấu" aria-pressed={onlyBookmarked} onClick={()=>selectChapterTab(grid,!onlyBookmarked)}><Bookmark aria-hidden="true"/></button>
+  </div>
+  <div className="chapters-header-end">
+   <div className="library-menu-wrap read-menu-wrap" ref={readMenuRef}>
+    <div className="split-cta">
+     <button disabled={!first||!d} className="split-cta-main" onClick={()=>first&&open(first.c)}>{match?`${tr('detail.continue')} · ${match.c.number??match.i+1}`:tr('detail.read')}</button>
+     <button ref={readMenuBtn} disabled={!first||!d} className="split-cta-menu" aria-label="Tùy chọn đọc" title="Tùy chọn đọc" aria-haspopup="menu" aria-expanded={readMenuOpen} onClick={()=>setReadMenuOpen(v=>!v)}><ChevronDown aria-hidden="true"/></button>
+    </div>
+    {readMenuOpen&&<div className="library-menu-popover detail-read-menu" role="menu" aria-label="Tùy chọn đọc" onKeyDown={e=>{
+     if(!['ArrowDown','ArrowUp','Home','End'].includes(e.key))return;
+     const items=Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role=menuitem]:not(:disabled)'));
+     const idx=items.indexOf(document.activeElement as HTMLButtonElement);
+     const next=e.key==='Home'?0:e.key==='End'?items.length-1:(idx+items.length+(e.key==='ArrowDown'?1:-1))%items.length;
+     e.preventDefault();items[next]?.focus();
+    }}>
+     <button type="button" role="menuitem" disabled={!first||!d} onClick={()=>first&&open(first.c,true)}><Eye size={16} aria-hidden="true"/>Đọc ẩn danh</button>
+     {p.historyResume&&p.onRemoveHistory&&<button type="button" role="menuitem" onClick={()=>{setReadMenuOpen(false);void run(p.onRemoveHistory!);}}><Trash2 size={16} aria-hidden="true"/>Xóa khỏi lịch sử</button>}
+     <button type="button" role="menuitem" onClick={()=>{setReadMenuOpen(false);if(portrait)setDrawer(true);showMenu(v=>!v);}}><ArrowUpDown size={16} aria-hidden="true"/>Chọn nhánh &amp; lọc chương</button>
+    </div>}
+   </div>
+   {(modal||!portrait)&&<div className="chapter-tools">
+    <button type="button" className="icon-button" aria-label="Tìm chương" title="Tìm chương" aria-expanded={search} onClick={()=>{showSearch(!search);if(search)Q('');}}><Search aria-hidden="true"/></button>
+    <button type="button" className="icon-button" aria-label="Tùy chọn danh sách chương" title="Đảo thứ tự" aria-pressed={p.chaptersReverse} onClick={p.onToggleReverse}><ArrowUpDown aria-hidden="true"/></button>
+   </div>}
+  </div>
+ </header>
+ <div id={sheetId} className="detail-chapter-content" inert={portrait&&!modal?true:undefined} aria-hidden={portrait&&!modal?'true':undefined} data-collapsed={portrait&&!modal?'true':undefined}>
+ {(menu||search)&&<div className="chapter-fields">{search&&<input autoFocus aria-label="Tìm chương" placeholder="Tên hoặc số chương" value={query} onChange={e=>Q(e.target.value)}/>}{menu&&<>{branches.length>1&&<select aria-label="Nhánh" value={branch===null?'all':`branch:${branch}`} onChange={e=>B(e.target.value==='all'?null:e.target.value.slice(7))}><option value="all">Mọi nhánh</option>{branches.map(b=><option key={b} value={`branch:${b}`}>{b||'Nhánh mặc định'}</option>)}</select>}<select aria-label="Trạng thái đọc" value={readFilter} onChange={e=>setReadFilter(e.target.value)}><option value="all">Mọi trạng thái</option><option value="unread">Chưa đọc</option><option value="read">Đã đọc</option></select><button onClick={p.onToggleReverse}>{p.chaptersReverse?'Cũ trước':'Mới trước'}</button></>}</div>}
+ <div className="chapters-body" tabIndex={0}><h2>Các chương{d?` (${found.length===all.length?all.length:`${found.length} / ${all.length}`})`:''}</h2>
+ {session.loading&&<div role="status" className="chapter-loading"><span>Đang tải chương…</span>{[0,1,2,3].map(i=><div key={i} aria-hidden="true" className="chapter-skeleton"/>)}</div>}
+ {session.error&&<div className="error" role="alert">{session.error} <div className="toolbar"><button onClick={p.onRetry}>Thử lại</button>{isVerificationError(session.error)&&<VerifyHandoffButton url={m.publicUrl||session.seed.publicUrl} source={m.source}/> }<button onClick={()=>triggerDiscovery('replace')}>Thay thế nguồn</button></div></div>}
+ {d&&<><div className={grid?'chapter-grid':'chapter-list'}>{found.map(({c})=>{const st=statuses.get(c.id);return <button data-read-status={st} className="chapter-row" key={c.chapterHandle} aria-current={c.id===match?.c.id?'true':undefined} onClick={()=>open(c)}><span className="chapter-copy"><span>{chapterName(c)}</span><span className="chapter-sub">{[c.number!=null?`#${c.number}`:null,c.uploadDate&&c.uploadDate<=8.64e15?date.format(c.uploadDate):null,c.branch,c.scanlator!==c.branch?c.scanlator:null].filter(Boolean).join(' · ')}</span></span><span className="chapter-badges">{p.bookmarkedChapters.has(c.id)&&<Bookmark aria-label="Có dấu trang"/>}{st==='read'&&<Check className="chapter-read-icon" aria-label="Đã đọc"/>}{st==='current'&&<Play className="chapter-read-icon" aria-label="Đang đọc"/>}</span></button>;})}</div>{!found.length&&<p className="chapter-empty">{onlyBookmarked?'Chưa có chương được đánh dấu.':'Không có chương phù hợp.'}</p>}</>}
+ </div></div></section></article>;
+}

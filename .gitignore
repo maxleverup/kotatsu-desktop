@@ -1,0 +1,26 @@
+# .gitignore — Kotatsu Desktop
+node_modules/
+dist/
+src-tauri/target/
+parser-bridge/build/
+parser-bridge/.gradle/
+parser-bridge/.kotlin/
+runtime/
+
+# Release artifacts & logs
+KotatsuDesktop-Portable/
+KotatsuDesktop-Portable.zip
+KotatsuDesktop-Setup-*.exe
+KotatsuDesktop-v*.exe
+*.apk
+*.log
+
+# Nested upstream repos, local smoke refs & signing keystores
+android-kotatsu-redo/
+ref/
+*.jks
+*.keystore
+
+# OS metadata
+.DS_Store
+Thumbs.db
