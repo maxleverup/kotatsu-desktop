@@ -23,6 +23,17 @@ Kotatsu Green project, featuring built-in online sources and automatic Wi-Fi syn
 
 </div>
 
+### Resource Usage & Performance
+
+<div align="left">
+
+-   **Small Disk Footprint:** ~47 MB Windows installer (~72 MB installed on disk, including the trimmed Java runtime and parser bridge), with an auto-pruned cover disk cache capped at 300 MB / 3,000 files
+-   **Lightweight Native Host (Tauri + WebView2):** built with Rust and Windows' system Edge WebView2 instead of bundling Chromium/Electron; the native host process runs at ~30–40 MB RAM
+-   **Auto-Shrinking JVM Parser Bridge:** configured with `-Xms32m -Xmx512m` and G1GC periodic concurrent compaction every 30s (`MinHeapFreeRatio=10`, `MaxHeapFreeRatio=25`) so unused heap memory is returned to Windows automatically when idle
+-   **Bounded Caches & Low Idle CPU:** strict in-memory LRU caps (80 MB reader page cache, 24 MB cover cache, immediate blob URL cleanup on unmount), CSS `content-visibility` grid virtualization, GPU-composited `Ctrl + Scroll` zoom/resize transitions, and near-0% CPU usage at rest
+
+</div>
+
 ### In-App Screenshots
 
 <div align="center">
