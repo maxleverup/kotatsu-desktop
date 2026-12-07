@@ -118,4 +118,17 @@ where the content is hosted.
 
 </div>
 
+### Acknowledgements
+
+<div align="left">
+
+**Kotatsu Desktop (Kotatsu Green)** is an independent Windows desktop port and fork inspired by and referencing the work of the open-source Kotatsu community:
+
+- **[Kotatsu](https://github.com/KotatsuApp/Kotatsu)** — the original Android manga reader that inspired the Material You interface, library architecture, `.bk.zip` backup format, and parser ecosystem.
+- **[Kotatsu-Redo](https://github.com/Kotatsu-Redo/Kotatsu-Redo)** — community continuation referenced for updated parser support and modern reader/catalog ideas.
+
+This project is developed independently and is not officially affiliated with or endorsed by the maintainers of Kotatsu or Kotatsu-Redo.
+
+</div>
+
 </div>

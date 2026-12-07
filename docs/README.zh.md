@@ -112,4 +112,17 @@ powershell -ExecutionPolicy Bypass -File .\installer\build-installer.ps1
 
 </div>
 
+### 致谢与参考项目
+
+<div align="left">
+
+**Kotatsu Desktop（Kotatsu Green）**是一个受开源 Kotatsu 社区启发并参考其成果而开发的独立 Windows 桌面端移植版与分支项目：
+
+- **[Kotatsu](https://github.com/KotatsuApp/Kotatsu)** — 原版 Android 漫画阅读器，启发了本项目的 Material You 界面、书架架构、`.bk.zip` 备份格式与解析器生态。
+- **[Kotatsu-Redo](https://github.com/Kotatsu-Redo/Kotatsu-Redo)** — 社区延续版本，为本项目的最新图源适配与现代阅读器／书库功能思路提供了参考。
+
+本项目为独立开发与维护，与 Kotatsu 或 Kotatsu-Redo 的维护者无官方隶属或背书关系。
+
+</div>
+
 </div>

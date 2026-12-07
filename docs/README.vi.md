@@ -112,4 +112,17 @@ Nhóm phát triển ứng dụng này không liên kết với bất kỳ nội 
 
 </div>
 
+### Ghi nhận & Tham khảo
+
+<div align="left">
+
+**Kotatsu Desktop (Kotatsu Green)** là bản port Windows và nhánh phát triển độc lập, được lấy cảm hứng và tham khảo từ cộng đồng mã nguồn mở Kotatsu:
+
+- **[Kotatsu](https://github.com/KotatsuApp/Kotatsu)** — dự án đọc truyện gốc trên Android truyền cảm hứng cho giao diện Material You, cấu trúc thư viện, định dạng sao lưu `.bk.zip` và hệ sinh thái parser.
+- **[Kotatsu-Redo](https://github.com/Kotatsu-Redo/Kotatsu-Redo)** — dự án kế thừa từ cộng đồng được tham khảo cho việc cập nhật nguồn truyện và các ý tưởng cải tiến hiện đại.
+
+Dự án này được phát triển độc lập, không liên kết chính thức hay đại diện cho nhóm tác giả của Kotatsu hoặc Kotatsu-Redo.
+
+</div>
+
 </div>
