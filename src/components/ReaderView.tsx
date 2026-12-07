@@ -1,8 +1,8 @@
 // src/components/ReaderView.tsx — React / WebView2 / Windows
 import {VerifyHandoffButton,isVerificationError} from './VerifyHandoffButton';
 import {listen} from '@tauri-apps/api/event';
-import {useCallback,useEffect,useLayoutEffect,useRef,useState,type PointerEvent} from 'react';
-import {api,type PageItem} from '../api';
+import {memo,useCallback,useEffect,useLayoutEffect,useRef,useState,type PointerEvent} from 'react';
+import {api,takePrewarmedPageBinary,type PageItem} from '../api';
 import type {ChapterItem,MangaSeed,PageImagePayload,ReaderSession,ReaderSettings,Region} from '../types';
 import {EraseGestureDetector,mapClientRectToSourceRegion,mapSourceRegionToDisplayRect} from '../eraseGesture';
 import {chapterName} from './MangaDetailView';
@@ -28,13 +28,26 @@ type ResizeGlide={rafId:number;lastTime:number;scale:number};
 type PageLoader=ReturnType<typeof createPageScheduler<PageImagePayload>>['run'];
 const releaseImage=(data?:PageImagePayload)=>{if(data?.isBlobUrl&&data.dataUrl)URL.revokeObjectURL(data.dataUrl);};
 const sameCursor=(a:Cursor,b:Cursor)=>a.segment===b.segment&&a.page===b.page;
+const readerDateFmt=new Intl.DateTimeFormat('vi-VN');
 
 export function ReaderView(p:Props){
  const {t:tr}=useI18n();
  const {session:s,settings:t}=p,web=t.reader_mode==='WEBTOON',double=t.reader_mode==='DOUBLE';
  const makeSegment=(chapterIndex:number):Segment=>({chapterIndex,chapter:s.chapters[chapterIndex],pages:[],loading:true});
- const [segments,setSegments]=useState<Segment[]>(()=>[makeSegment(s.chapterIndex)]);
- const [cursor,setCursor]=useState<Cursor>({segment:0,page:0});
+ const initialHydrationRef=useRef<{sessionId:number;pages:PageItem[];startPage:number}|null|undefined>(undefined);
+ if(initialHydrationRef.current===undefined){
+  const initialChapter=s.chapters[s.chapterIndex];
+  const cachedPages=initialChapter?.chapterHandle?api.peekPages(initialChapter.chapterHandle):undefined;
+  if(cachedPages?.length){
+   const startPage=Math.min(Math.max(0,Math.trunc(s.initialPage)),cachedPages.length-1);
+   initialHydrationRef.current={sessionId:s.sessionId,pages:cachedPages,startPage};
+  }else{
+   initialHydrationRef.current=null;
+  }
+ }
+ const initialHydration=initialHydrationRef.current?.sessionId===s.sessionId?initialHydrationRef.current:null;
+ const [segments,setSegments]=useState<Segment[]>(()=>initialHydration?[{chapterIndex:s.chapterIndex,chapter:s.chapters[s.chapterIndex],pages:initialHydration.pages,loading:false}]:[makeSegment(s.chapterIndex)]);
+ const [cursor,setCursor]=useState<Cursor>(()=>(initialHydration?{segment:0,page:initialHydration.startPage}:{segment:0,page:0}));
  const [revision,R]=useState(0),[hud,H]=useState(false),[sheet,S]=useState(''),[box,B]=useState(false),[busy,U]=useState(false);
  const [guideOpen,setGuideOpen]=useState(()=>!t.reader_guide_seen);
  const scroll=useRef<HTMLDivElement>(null),tail=useRef<HTMLDivElement>(null),alive=useRef(false),pending=useRef(new Set<number>());
@@ -67,7 +80,9 @@ export function ReaderView(p:Props){
  const scrubbing=useRef<{segment:number;ratio:number;pointerId:number}|undefined>(undefined);
  const currentRow=useRef<HTMLButtonElement>(null);
  const loaded=useRef(new Set<string>()),latest=useRef<Position|undefined>(undefined),timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined),settle=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
- const anchor=useRef<Anchor|undefined>(undefined),downPoint=useRef<{x:number;y:number}|undefined>(undefined);
+ const anchor=useRef<Anchor|undefined>(initialHydration&&web&&(initialHydration.startPage||s.initialScroll>0)?{segment:0,page:initialHydration.startPage,offset:Math.max(0,s.initialScroll)}:undefined),downPoint=useRef<{x:number;y:number}|undefined>(undefined);
+ const dimensionsCacheRef=useRef(new Map<string,{width:number;height:number}>());
+ const onPageDimensions=useCallback((pageHandle:string,width:number,height:number)=>{dimensionsCacheRef.current.set(pageHandle,{width,height});},[]);
  const {chapter:c,chapterIndex,pages,error}=segments[cursor.segment]??segments[0];
  const index=cursor.page,hasPages=pages.length>0,last=segments.at(-1)!;
  const viewPos=useRef<{at:Cursor;fraction:number}|undefined>(undefined),resizing=useRef(false);
@@ -267,7 +282,17 @@ export function ReaderView(p:Props){
   }).catch(e=>{if(alive.current)setSegments(items=>items.map(x=>x.chapterIndex===n?{...x,loading:false,error:String(e)}:x));})
   .finally(()=>pending.current.delete(n));
  };
- useEffect(()=>{prefetched.current.clear();blankHandles.current.clear();alive.current=true;load(makeSegment(s.chapterIndex),true);return()=>{alive.current=false;clearTimeout(settle.current);flushRef.current();};},[s]);
+ useEffect(()=>{
+  prefetched.current.clear();blankHandles.current.clear();alive.current=true;
+  const hydrated=initialHydrationRef.current;
+  if(hydrated&&hydrated.sessionId===s.sessionId){
+   initialHydrationRef.current=null;
+   queuePrefetch(hydrated.pages.slice(hydrated.startPage,hydrated.startPage+Math.max(6,t.reader_preload_pages+2)).map(x=>x.pageHandle));
+  }else{
+   load(makeSegment(s.chapterIndex),true);
+  }
+  return()=>{alive.current=false;clearTimeout(settle.current);flushRef.current();};
+ },[s]);
  useEffect(()=>{
   const seg=segments[cursor.segment];if(!seg||!seg.pages.length)return;
   const ahead=Math.max(6,t.reader_preload_pages+2);
@@ -711,7 +736,20 @@ export function ReaderView(p:Props){
    <div ref={canvasRef} className="reader-zoom-canvas">
    {segments.map((seg,j)=>(web||j===cursor.segment)&&<div key={seg.chapterIndex} className="reader-segment" data-reader-segment={j}>
     {j>0&&web&&<div className="chapter-divider">{chapterName(seg.chapter)}</div>}
-    {seg.loading?<p className="reader-end" role="status">Đang tải {j===0?'trang…':'chương tiếp theo…'}</p>:seg.error?<p className="reader-end" role="alert">{seg.error} <button onClick={()=>load(seg,j===0)}>Thử lại</button>{isVerificationError(seg.error)&&<VerifyHandoffButton url={s.manga.publicUrl||s.seed.publicUrl} source={s.seed.source}/>}</p>:seg.pages.map((page,i)=>(web||i===index||(double&&i===index+1))&&<ReaderPage key={page.pageHandle} page={page} source={s.seed.source} sourcePageUrl={s.manga.publicUrl||s.seed.publicUrl} segment={j} index={i} active={bases[j]+i-activeFlat>=-3&&(bases[j]+i-activeFlat<=t.reader_preload_pages||double&&i===index+1)} priority={Math.abs(bases[j]+i-activeFlat)+(bases[j]+i<activeFlat?10:0)} loadPage={scheduler.run} revision={revision} settings={t} box={box} busy={busy} double={double} web={web} canPan={canPan} initialBlank={blankHandles.current.has(page.pageHandle)} onLoad={()=>onRendered({segment:j,page:i},page)} onBlank={node=>onBlankPage(page,node)} onErase={r=>erase(page,r)} onTap={tap}/>)}
+    {seg.loading?<p className="reader-end" role="status">Đang tải {j===0?'trang…':'chương tiếp theo…'}</p>:seg.error?<p className="reader-end" role="alert">{seg.error} <button onClick={()=>load(seg,j===0)}>Thử lại</button>{isVerificationError(seg.error)&&<VerifyHandoffButton url={s.manga.publicUrl||s.seed.publicUrl} source={s.seed.source}/>}</p>:seg.pages.map((page,i)=>{
+     if(!(web||i===index||(double&&i===index+1)))return null;
+     const flat=bases[j]+i,delta=flat-activeFlat;
+     const mountBefore=8,mountAfter=Math.max(12,t.reader_preload_pages+6);
+     const shouldMount=!web||(delta>=-mountBefore&&delta<=mountAfter)||(j===cursor.segment&&i===index);
+     if(!shouldMount){
+      if(blankHandles.current.has(page.pageHandle)){
+       return <div key={page.pageHandle} className="reader-page is-blank" data-seg={j} data-page={i} data-blank="true"/>;
+      }
+      const dims=dimensionsCacheRef.current.get(page.pageHandle);
+      return <div key={page.pageHandle} className={`reader-page fit-${t.reader_fit}`} data-seg={j} data-page={i} data-active="false" style={dims?{'--image-ratio':dims.width/dims.height,'--intrinsic':`${dims.width}px`,'--image-aspect':`${dims.width}/${dims.height}`} as React.CSSProperties:undefined}><div className="page-placeholder"/></div>;
+     }
+     return <ReaderPage key={page.pageHandle} page={page} source={s.seed.source} sourcePageUrl={s.manga.publicUrl||s.seed.publicUrl} segment={j} index={i} active={delta>=-3&&(delta<=t.reader_preload_pages||double&&i===index+1)} priority={Math.abs(delta)+(flat<activeFlat?10:0)} loadPage={scheduler.run} revision={revision} settings={t} box={box} busy={busy} double={double} web={web} canPan={canPan} initialBlank={blankHandles.current.has(page.pageHandle)} cachedDimensions={dimensionsCacheRef.current.get(page.pageHandle)} onDimensions={onPageDimensions} onLoad={()=>onRendered({segment:j,page:i},page)} onBlank={node=>onBlankPage(page,node)} onErase={r=>erase(page,r)} onTap={tap}/>;
+    })}
    </div>)}
    {web&&last.pages.length>0&&last.chapterIndex+1===s.chapters.length&&<p className="reader-end">Đã hết chương.</p>}
    {web&&<div className="reader-next-sentinel" ref={tail} aria-hidden="true"/>}
@@ -725,7 +763,7 @@ export function ReaderView(p:Props){
      {hudButton('Đảo thứ tự chương',ArrowUpDown,()=>readerUpdate({chapters_reverse:!t.chapters_reverse}),undefined,false,t.chapters_reverse)}</div>
     <p className="muted chapter-count">{chapterRows.length} / {s.chapters.length} chương</p>
     <div className="chapter-list reader-chapter-list">{chapterRows.map(({ch,i})=>{const status=chapterStatuses.get(ch.id);return <button data-read-status={status} key={ch.chapterHandle} ref={i===chapterIndex?currentRow:undefined} aria-current={i===chapterIndex?'page':undefined} onClick={()=>i===chapterIndex?S(''):change(i)}>
-      <span className="chapter-copy"><strong>{chapterName(ch)}</strong><small>{[ch.number!=null?`#${ch.number}`:'',ch.uploadDate?new Date(ch.uploadDate).toLocaleDateString('vi-VN'):'',ch.scanlator||ch.branch].filter(Boolean).join(' · ')}</small></span>
+      <span className="chapter-copy"><strong>{chapterName(ch)}</strong><small>{[ch.number!=null?`#${ch.number}`:'',ch.uploadDate?readerDateFmt.format(ch.uploadDate):'',ch.scanlator||ch.branch].filter(Boolean).join(' · ')}</small></span>
       <span className="chapter-badges">{marked.has(ch.id)&&<Bookmark size={16} aria-label="Đã đánh dấu"/>}{status==='read'&&<Check className="chapter-read-icon" aria-label="Đã đọc"/>}{status==='current'&&<span className="chapter-dot" aria-label="Đang đọc"/>}</span></button>;})}</div>
    </>:<>
     <div className="reader-pref-tabs" aria-label="Nhóm thiết lập">{([['display','Hiển thị'],['reading','Đọc & Tải'],['shortcuts','Phím tắt']] as const).map(([id,label])=><button key={id} aria-pressed={edition===id} onClick={()=>E(id)}>{label}</button>)}</div>
@@ -775,20 +813,40 @@ export function ReaderView(p:Props){
  </section>;
 }
 
-function ReaderPage({page,source,sourcePageUrl,segment,index,active,priority,loadPage,revision,settings,box,busy,double,web,canPan,initialBlank,onLoad,onBlank,onErase,onTap}:{page:PageItem;source?:string;sourcePageUrl?:string;segment:number;index:number;active:boolean;priority:number;loadPage:PageLoader;revision:number;settings:ReaderSettings;box:boolean;busy:boolean;double:boolean;web:boolean;canPan:boolean;initialBlank:boolean;onLoad:()=>void;onBlank:(node:HTMLElement|null)=>void;onErase:(r:Region)=>Promise<void>;onTap:(x:number)=>void}){
- const [data,D]=useState<PageImagePayload>(),[peek,P]=useState(false),[blank,setBlank]=useState(initialBlank),[failure,F]=useState(''),[retry,R]=useState(0),[selection,S]=useState<Region>(),[preview,V]=useState<Region>(),[trail,T]=useState('');
- const [dimensions,G]=useState<{width:number;height:number}>();
+const ReaderPage=memo(function ReaderPage({page,source,sourcePageUrl,segment,index,active,priority,loadPage,revision,settings,box,busy,double,web,canPan,initialBlank,cachedDimensions,onDimensions,onLoad,onBlank,onErase,onTap}:{page:PageItem;source?:string;sourcePageUrl?:string;segment:number;index:number;active:boolean;priority:number;loadPage:PageLoader;revision:number;settings:ReaderSettings;box:boolean;busy:boolean;double:boolean;web:boolean;canPan:boolean;initialBlank:boolean;cachedDimensions?:{width:number;height:number};onDimensions:(pageHandle:string,width:number,height:number)=>void;onLoad:()=>void;onBlank:(node:HTMLElement|null)=>void;onErase:(r:Region)=>Promise<void>;onTap:(x:number)=>void}){
+ const consumedPrewarmRef=useRef(false);
+ const [data,D]=useState<PageImagePayload|undefined>(()=>{
+  if(!active||initialBlank)return undefined;
+  const hit=takePrewarmedPageBinary(page.pageHandle,true);
+  if(hit)consumedPrewarmRef.current=true;
+  return hit;
+ });
+ const [peek,P]=useState(false),[blank,setBlank]=useState(initialBlank),[failure,F]=useState(''),[retry,R]=useState(0),[selection,S]=useState<Region>(),[preview,V]=useState<Region>(),[trail,T]=useState('');
+ const [dimensions,G]=useState<{width:number;height:number}|undefined>(()=>data?.width&&data.height&&data.status!=='hidden'?{width:data.width,height:data.height}:cachedDimensions);
  const img=useRef<HTMLImageElement>(null),det=useRef(new EraseGestureDetector()),pointer=useRef<number|null>(null),token=useRef(0);
  const priorityRef=useRef(priority);priorityRef.current=priority;
  useBackHandler(!!selection,95,()=>{S(undefined);});
  useEffect(()=>{
-  if(!active||(blank&&!peek)){D(undefined);return;}
+  if(!active||(blank&&!peek)){consumedPrewarmRef.current=false;D(undefined);return;}
+  if(consumedPrewarmRef.current){
+   consumedPrewarmRef.current=false;
+   if(!peek&&revision===0&&retry===0)return;
+  }
+  const prewarmed=takePrewarmedPageBinary(page.pageHandle,!peek);
+  if(prewarmed){
+   if(prewarmed.width&&prewarmed.height&&prewarmed.status!=='hidden'){
+    G({width:prewarmed.width,height:prewarmed.height});
+    onDimensions(page.pageHandle,prewarmed.width,prewarmed.height);
+   }
+   F('');D(prewarmed);
+   return;
+  }
   let live=true;F('');
   void loadPage(priorityRef.current,()=>api.pageBinary(page.pageHandle,!peek),()=>live).then(v=>{
-   if(!live){releaseImage(v);return;}if(v){if(v.width&&v.height&&v.status!=='hidden')G({width:v.width,height:v.height});D(v);}
+   if(!live){releaseImage(v);return;}if(v){if(v.width&&v.height&&v.status!=='hidden'){G({width:v.width,height:v.height});onDimensions(page.pageHandle,v.width,v.height);}D(v);}
   },e=>{if(live)F(String(e));});
   return()=>{live=false;token.current++;};
- },[loadPage,page.pageHandle,active,blank,revision,peek,retry]);
+ },[loadPage,page.pageHandle,active,blank,revision,peek,retry,onDimensions]);
  useEffect(()=>()=>releaseImage(data),[data]);
  useLayoutEffect(()=>{if(active&&(data?.status==='hidden'||(blank&&!peek)))onLoad();},[active,blank,data,peek]);
  const rect=()=>img.current?.getBoundingClientRect();
@@ -805,9 +863,9 @@ function ReaderPage({page,source,sourcePageUrl,segment,index,active,priority,loa
    :<div className="reader-page" data-seg={segment} data-page={index} data-active={active} data-blank="true"><p className="reader-end">Trang {index+1} trống từ nguồn <button onClick={()=>P(true)}>Xem ảnh gốc</button></p></div>;
  }
  return <div className={`reader-page fit-${settings.reader_fit}${double?' double':''}`} data-seg={segment} data-page={index} data-active={active} style={dimensions?{'--image-ratio':dimensions.width/dimensions.height,'--intrinsic':`${dimensions.width}px`,'--image-aspect':`${dimensions.width}/${dimensions.height}`} as React.CSSProperties:undefined}>
-  {data?.status==='hidden'?<button onClick={()=>P(true)}>Trang {index+1} đã ẩn · Xem tạm</button>:data?.dataUrl?<div className="page-art"><img ref={img} draggable={false} style={{touchAction:box?'none':'pan-y pinch-zoom'}} onPointerDown={down} onPointerMove={move} onPointerUp={finish} onPointerCancel={e=>finish(e,true)} onLostPointerCapture={e=>finish(e,true)} src={data.dataUrl} alt={`Trang ${index+1}`} onLoad={e=>{const {naturalWidth:width,naturalHeight:height}=e.currentTarget;if(!peek&&isBlankSolidImage(e.currentTarget)){onBlank(e.currentTarget.closest<HTMLElement>('.reader-page'));setBlank(true);D(undefined);onLoad();return;}if(width&&height)G(old=>old?.width===width&&old.height===height?old:{width,height});onLoad();}} onError={()=>{D(undefined);F('Không giải mã được ảnh.');}}/>{trail&&<svg className="wipe-trail"><polyline points={trail}/></svg>}{overlay&&<div className="erase-outline" style={mapped?{left:`${mapped.left}%`,top:`${mapped.top}%`,width:`${mapped.right-mapped.left}%`,height:`${mapped.bottom-mapped.top}%`}:{left:overlay.left,top:overlay.top,width:overlay.right-overlay.left,height:overlay.bottom-overlay.top}}>{selection&&(['left','top','right','bottom'] as const).map(edge=><button className={`erase-edge edge-${edge}`} key={edge} aria-label={`Chỉnh cạnh ${edge}`} onPointerDown={e=>{try{e.currentTarget.setPointerCapture(e.pointerId);}catch{/* Pointer already released. */}}} onPointerMove={e=>{if(!e.currentTarget.hasPointerCapture(e.pointerId))return;const r=map({left:e.clientX,right:e.clientX,top:e.clientY,bottom:e.clientY});if(!r)return;const opposite={left:'right',right:'left',top:'bottom',bottom:'top'} as const;const value=r[edge],other=selection[opposite[edge]];if((edge==='top'||edge==='left')?value<other:value>other)S({...selection,[edge]:value});}}/>)}</div>}</div>:<div className="page-placeholder">{active&&!failure?`Đang tải trang ${index+1}…`:null}</div>}
+  {data?.status==='hidden'?<button onClick={()=>P(true)}>Trang {index+1} đã ẩn · Xem tạm</button>:data?.dataUrl?<div className="page-art"><img ref={img} draggable={false} decoding="async" style={{touchAction:box?'none':'pan-y pinch-zoom'}} onPointerDown={down} onPointerMove={move} onPointerUp={finish} onPointerCancel={e=>finish(e,true)} onLostPointerCapture={e=>finish(e,true)} src={data.dataUrl} alt={`Trang ${index+1}`} onLoad={e=>{const {naturalWidth:width,naturalHeight:height}=e.currentTarget;if(!peek&&isBlankSolidImage(e.currentTarget)){onBlank(e.currentTarget.closest<HTMLElement>('.reader-page'));setBlank(true);D(undefined);onLoad();return;}if(width&&height){onDimensions(page.pageHandle,width,height);G(old=>old?.width===width&&old.height===height?old:{width,height});}onLoad();}} onError={()=>{D(undefined);F('Không giải mã được ảnh.');}}/>{trail&&<svg className="wipe-trail"><polyline points={trail}/></svg>}{overlay&&<div className="erase-outline" style={mapped?{left:`${mapped.left}%`,top:`${mapped.top}%`,width:`${mapped.right-mapped.left}%`,height:`${mapped.bottom-mapped.top}%`}:{left:overlay.left,top:overlay.top,width:overlay.right-overlay.left,height:overlay.bottom-overlay.top}}>{selection&&(['left','top','right','bottom'] as const).map(edge=><button className={`erase-edge edge-${edge}`} key={edge} aria-label={`Chỉnh cạnh ${edge}`} onPointerDown={e=>{try{e.currentTarget.setPointerCapture(e.pointerId);}catch{/* Pointer already released. */}}} onPointerMove={e=>{if(!e.currentTarget.hasPointerCapture(e.pointerId))return;const r=map({left:e.clientX,right:e.clientX,top:e.clientY,bottom:e.clientY});if(!r)return;const opposite={left:'right',right:'left',top:'bottom',bottom:'top'} as const;const value=r[edge],other=selection[opposite[edge]];if((edge==='top'||edge==='left')?value<other:value>other)S({...selection,[edge]:value});}}/>)}</div>}</div>:<div className="page-placeholder">{active&&!failure?`Đang tải trang ${index+1}…`:null}</div>}
   {failure&&<p role="alert">{failure} <button onClick={()=>{F('');R(v=>v+1);}}>Thử lại</button>{isVerificationError(failure)&&<VerifyHandoffButton url={sourcePageUrl} source={source}/>}</p>}
   {peek&&<button onClick={()=>P(false)}>Áp dụng lại bộ tẩy</button>}
   {selection&&<div className="erase-confirm toolbar"><button className="primary" disabled={busy} onClick={()=>void onErase(selection).then(()=>S(undefined),e=>F(String(e)))}>Tẩy vùng này</button><button disabled={busy} onClick={()=>S(undefined)}>Hủy</button></div>}
  </div>;
-}
+});

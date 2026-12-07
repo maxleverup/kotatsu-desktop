@@ -4,6 +4,7 @@ use std::{io::{BufRead,BufReader}, process::{Command,Child,Stdio}, os::windows::
 mod backup;
 mod db;
 mod lan_sync;
+mod updater;
 mod window_bounds;
 use tauri::{Emitter, Manager};
 use serde_json::{Value,json};
@@ -129,6 +130,7 @@ impl VerifyCoordinator {
 struct Bridge {
     domains_synced_fast: std::sync::atomic::AtomicBool,
     domains_synced: std::sync::Mutex<bool>,
+    warmed: std::sync::atomic::AtomicBool,
     sync_lock: std::sync::Mutex<()>,
     verify_urls: std::sync::Mutex<std::collections::HashMap<String, String>>,
     verified_sources: std::sync::Mutex<Vec<String>>,
@@ -248,7 +250,7 @@ impl Bridge {
    for _ in lines {}
   });
   let port=rx.recv_timeout(Duration::from_secs(10)).ok().flatten().and_then(|s|s.strip_prefix("KOTATSU_BRIDGE_PORT=")?.parse::<u16>().ok());
-  match port.filter(|p|*p!=0){Some(port)=>Ok(Self{domains_synced_fast:std::sync::atomic::AtomicBool::new(false),domains_synced:std::sync::Mutex::new(false),sync_lock:std::sync::Mutex::new(()),verify_urls:std::sync::Mutex::new(std::collections::HashMap::new()),verified_sources:std::sync::Mutex::new(Vec::new()),verify_coord,stdin:std::sync::Mutex::new(stdin),child:std::sync::Mutex::new(Some(child)),port,token,client}),None=>{let _=child.kill();let _=child.wait();Err("Cầu nối không khởi động".into())}}
+  match port.filter(|p|*p!=0){Some(port)=>Ok(Self{domains_synced_fast:std::sync::atomic::AtomicBool::new(false),domains_synced:std::sync::Mutex::new(false),warmed:std::sync::atomic::AtomicBool::new(false),sync_lock:std::sync::Mutex::new(()),verify_urls:std::sync::Mutex::new(std::collections::HashMap::new()),verified_sources:std::sync::Mutex::new(Vec::new()),verify_coord,stdin:std::sync::Mutex::new(stdin),child:std::sync::Mutex::new(Some(child)),port,token,client}),None=>{let _=child.kill();let _=child.wait();Err("Cầu nối không khởi động".into())}}
  }
 }
 enum BridgeSlot {
@@ -299,13 +301,13 @@ impl LazyBridge {
                 }
             };
             if let (Some(app), Some(bridge)) = (bg.verify_coord.app_handle.get(), ready_arc) {
-                let _ = ensure_domains_synced(app, &bridge);
-                let _ = sync_rules(app, &bridge);
+                warm_bridge_once(app, &bridge);
             }
         });
         this
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     fn peek_ready(&self) -> Option<std::sync::Arc<Bridge>> {
         let guard = self.slot.lock().unwrap_or_else(|e| e.into_inner());
         match &*guard {
@@ -430,7 +432,238 @@ impl LazyBridge {
 
 struct State(std::sync::Arc<LazyBridge>);
 
-pub(crate) fn sha256_hex(input: &[u8]) -> String {
+const COVER_MAX_BYTES: usize = 20 * 1024 * 1024;
+const COVER_MEM_MAX_ENTRIES: usize = 512;
+const COVER_MEM_MAX_BYTES: usize = 64 * 1024 * 1024;
+const COVER_BRIDGE_CONCURRENCY: usize = 16;
+
+struct CoverMemoryCache {
+    entries: std::collections::HashMap<String, (u64, std::sync::Arc<Vec<u8>>)>,
+    seq: u64,
+    total_bytes: usize,
+    max_entries: usize,
+    max_bytes: usize,
+}
+
+impl CoverMemoryCache {
+    fn new(max_entries: usize, max_bytes: usize) -> Self {
+        Self {
+            entries: std::collections::HashMap::with_capacity(max_entries.min(512)),
+            seq: 0,
+            total_bytes: 0,
+            max_entries: max_entries.max(1),
+            max_bytes: max_bytes.max(1024),
+        }
+    }
+
+    fn get(&mut self, key: &str) -> Option<std::sync::Arc<Vec<u8>>> {
+        let entry = self.entries.get_mut(key)?;
+        self.seq = self.seq.wrapping_add(1);
+        entry.0 = self.seq;
+        Some(entry.1.clone())
+    }
+
+    fn insert(&mut self, key: String, frame: std::sync::Arc<Vec<u8>>) {
+        let cost = frame.len();
+        if cost > self.max_bytes {
+            return;
+        }
+        if let Some((_, old)) = self.entries.remove(&key) {
+            self.total_bytes = self.total_bytes.saturating_sub(old.len());
+        }
+        self.seq = self.seq.wrapping_add(1);
+        self.total_bytes = self.total_bytes.saturating_add(cost);
+        self.entries.insert(key, (self.seq, frame));
+        while self.entries.len() > self.max_entries || self.total_bytes > self.max_bytes {
+            let Some(oldest_key) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, (s, _))| *s)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            if let Some((_, removed)) = self.entries.remove(&oldest_key) {
+                self.total_bytes = self.total_bytes.saturating_sub(removed.len());
+            }
+        }
+    }
+}
+
+struct CoverInflightSlot {
+    result: std::sync::Mutex<Option<Result<std::sync::Arc<Vec<u8>>, String>>>,
+    cv: std::sync::Condvar,
+}
+
+struct InflightLeaderGuard<'a> {
+    map: &'a std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<CoverInflightSlot>>>,
+    key: String,
+    slot: std::sync::Arc<CoverInflightSlot>,
+    settled: bool,
+}
+
+impl InflightLeaderGuard<'_> {
+    fn settle(&mut self, res: Result<std::sync::Arc<Vec<u8>>, String>) {
+        self.map.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.key);
+        let mut guard = self.slot.result.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = Some(res);
+        self.slot.cv.notify_all();
+        self.settled = true;
+    }
+}
+
+impl Drop for InflightLeaderGuard<'_> {
+    fn drop(&mut self) {
+        if !self.settled {
+            self.map.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.key);
+            let mut guard = self.slot.result.lock().unwrap_or_else(|e| e.into_inner());
+            if guard.is_none() {
+                *guard = Some(Err("Hủy tải ảnh bìa".into()));
+            }
+            self.slot.cv.notify_all();
+        }
+    }
+}
+
+struct BridgePermit<'a> {
+    sem: &'a (std::sync::Mutex<usize>, std::sync::Condvar),
+}
+
+impl Drop for BridgePermit<'_> {
+    fn drop(&mut self) {
+        let mut active = self.sem.0.lock().unwrap_or_else(|e| e.into_inner());
+        *active = active.saturating_sub(1);
+        self.sem.1.notify_one();
+    }
+}
+
+struct CoverPipeline {
+    memory: std::sync::Mutex<CoverMemoryCache>,
+    inflight: std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<CoverInflightSlot>>>,
+    bridge_sem: (std::sync::Mutex<usize>, std::sync::Condvar),
+}
+
+impl CoverPipeline {
+    fn new() -> Self {
+        Self {
+            memory: std::sync::Mutex::new(CoverMemoryCache::new(COVER_MEM_MAX_ENTRIES, COVER_MEM_MAX_BYTES)),
+            inflight: std::sync::Mutex::new(std::collections::HashMap::new()),
+            bridge_sem: (std::sync::Mutex::new(0), std::sync::Condvar::new()),
+        }
+    }
+
+    fn memory_get(&self, key: &str) -> Option<std::sync::Arc<Vec<u8>>> {
+        self.memory.lock().unwrap_or_else(|e| e.into_inner()).get(key)
+    }
+
+    fn memory_insert(&self, key: String, frame: std::sync::Arc<Vec<u8>>) {
+        self.memory.lock().unwrap_or_else(|e| e.into_inner()).insert(key, frame);
+    }
+
+    fn acquire_bridge_permit(&self) -> BridgePermit<'_> {
+        let mut active = self.bridge_sem.0.lock().unwrap_or_else(|e| e.into_inner());
+        while *active >= COVER_BRIDGE_CONCURRENCY {
+            active = self.bridge_sem.1.wait(active).unwrap_or_else(|e| e.into_inner());
+        }
+        *active += 1;
+        BridgePermit { sem: &self.bridge_sem }
+    }
+}
+
+#[derive(Clone)]
+enum CoverTarget {
+    Handle {
+        handle: String,
+        mem_key: String,
+    },
+    Remote {
+        source: String,
+        url: String,
+        key: String,
+    },
+}
+
+impl CoverTarget {
+    fn mem_key(&self) -> &str {
+        match self {
+            Self::Handle { mem_key, .. } => mem_key,
+            Self::Remote { key, .. } => key,
+        }
+    }
+
+    fn disk_key(&self) -> Option<&str> {
+        match self {
+            Self::Handle { .. } => None,
+            Self::Remote { key, .. } => Some(key.as_str()),
+        }
+    }
+
+    fn bridge_payload(&self) -> Value {
+        match self {
+            Self::Handle { handle, .. } => json!({"imageHandle": handle}),
+            Self::Remote { source, url, .. } => json!({"source": source, "url": url}),
+        }
+    }
+}
+
+fn is_valid_cover_http_url(raw: &str) -> bool {
+    !raw.is_empty() && raw.len() <= 4096 && (raw.starts_with("http://") || raw.starts_with("https://"))
+}
+
+fn parse_cover_target(
+    image_handle: Option<String>,
+    source: Option<String>,
+    url: Option<String>,
+) -> Result<CoverTarget, String> {
+    if let Some(handle) = image_handle.filter(|h| !h.is_empty()) {
+        if handle.len() != 36 || !handle.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-') {
+            return Err("Ảnh bìa không hợp lệ".into());
+        }
+        let mem_key = format!("handle_{handle}");
+        return Ok(CoverTarget::Handle { handle, mem_key });
+    }
+    if let (Some(src), Some(raw_url)) = (source.filter(|s| db::is_source_id(s)), url.filter(|u| !u.is_empty())) {
+        if !is_valid_cover_http_url(&raw_url) {
+            return Err("Ảnh bìa không hợp lệ".into());
+        }
+        let key = format!("cover_{src}_{}", sha256_hex(format!("cover:v1:{src}:{raw_url}").as_bytes()));
+        return Ok(CoverTarget::Remote { source: src, url: raw_url, key });
+    }
+    Err("Ảnh bìa không hợp lệ".into())
+}
+
+fn cover_mime_from_tag(tag: u8) -> Option<&'static str> {
+    match tag {
+        1 => Some("image/jpeg"),
+        2 => Some("image/png"),
+        3 => Some("image/webp"),
+        4 => Some("image/gif"),
+        5 => Some("image/avif"),
+        _ => None,
+    }
+}
+
+fn warm_bridge_once(app: &tauri::AppHandle, bridge: &Bridge) {
+    if bridge.warmed.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        return;
+    }
+    let _ = ensure_domains_synced(app, bridge);
+    let _ = sync_rules(app, bridge);
+    let _ = bridge
+        .client
+        .get(format!("http://127.0.0.1:{}/sources", bridge.port))
+        .header("X-Bridge-Token", &bridge.token)
+        .send();
+}
+
+pub(crate) struct Sha256Hasher {
+    state: [u32; 8],
+    buf: [u8; 64],
+    buf_len: usize,
+    total_bytes: u64,
+}
+
+impl Sha256Hasher {
     const K: [u32; 64] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
         0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -441,41 +674,92 @@ pub(crate) fn sha256_hex(input: &[u8]) -> String {
         0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
         0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
     ];
-    let mut h: [u32; 8] = [
-        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
-        0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
-    ];
-    let mut msg = Vec::with_capacity(input.len() + 72);
-    msg.extend_from_slice(input);
-    msg.push(0x80);
-    while msg.len() % 64 != 56 { msg.push(0); }
-    msg.extend_from_slice(&((input.len() as u64).wrapping_mul(8)).to_be_bytes());
-    for chunk in msg.chunks_exact(64) {
+
+    pub(crate) fn new() -> Self {
+        Self {
+            state: [
+                0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+                0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+            ],
+            buf: [0u8; 64],
+            buf_len: 0,
+            total_bytes: 0,
+        }
+    }
+
+    fn compress(state: &mut [u32; 8], chunk: &[u8; 64]) {
         let mut w = [0u32; 64];
         for i in 0..16 {
-            w[i] = u32::from_be_bytes([chunk[4*i], chunk[4*i+1], chunk[4*i+2], chunk[4*i+3]]);
+            w[i] = u32::from_be_bytes([chunk[4 * i], chunk[4 * i + 1], chunk[4 * i + 2], chunk[4 * i + 3]]);
         }
         for i in 16..64 {
-            let s0 = w[i-15].rotate_right(7) ^ w[i-15].rotate_right(18) ^ (w[i-15] >> 3);
-            let s1 = w[i-2].rotate_right(17) ^ w[i-2].rotate_right(19) ^ (w[i-2] >> 10);
-            w[i] = w[i-16].wrapping_add(s0).wrapping_add(w[i-7]).wrapping_add(s1);
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
         }
-        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = *state;
         for i in 0..64 {
             let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
             let ch = (e & f) ^ ((!e) & g);
-            let temp1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]);
+            let temp1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(Self::K[i]).wrapping_add(w[i]);
             let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
             let maj = (a & b) ^ (a & c) ^ (b & c);
             let temp2 = s0.wrapping_add(maj);
             hh = g; g = f; f = e; e = d.wrapping_add(temp1);
             d = c; c = b; b = a; a = temp1.wrapping_add(temp2);
         }
-        for (slot, delta) in h.iter_mut().zip([a, b, c, d, e, f, g, hh]) {
+        for (slot, delta) in state.iter_mut().zip([a, b, c, d, e, f, g, hh]) {
             *slot = slot.wrapping_add(delta);
         }
     }
-    h.iter().map(|v| format!("{v:08x}")).collect()
+
+    pub(crate) fn update(&mut self, mut data: &[u8]) {
+        self.total_bytes = self.total_bytes.saturating_add(data.len() as u64);
+        if self.buf_len > 0 {
+            let need = 64 - self.buf_len;
+            let take = need.min(data.len());
+            self.buf[self.buf_len..self.buf_len + take].copy_from_slice(&data[..take]);
+            self.buf_len += take;
+            data = &data[take..];
+            if self.buf_len == 64 {
+                let block = self.buf;
+                Self::compress(&mut self.state, &block);
+                self.buf_len = 0;
+            }
+        }
+        while data.len() >= 64 {
+            let block: &[u8; 64] = data[..64].try_into().expect("64-byte slice");
+            Self::compress(&mut self.state, block);
+            data = &data[64..];
+        }
+        if !data.is_empty() {
+            self.buf[..data.len()].copy_from_slice(data);
+            self.buf_len = data.len();
+        }
+    }
+
+    pub(crate) fn finalize_hex(mut self) -> String {
+        let bit_len = self.total_bytes.wrapping_mul(8);
+        self.buf[self.buf_len] = 0x80;
+        self.buf_len += 1;
+        if self.buf_len > 56 {
+            self.buf[self.buf_len..64].fill(0);
+            let block = self.buf;
+            Self::compress(&mut self.state, &block);
+            self.buf_len = 0;
+        }
+        self.buf[self.buf_len..56].fill(0);
+        self.buf[56..64].copy_from_slice(&bit_len.to_be_bytes());
+        let block = self.buf;
+        Self::compress(&mut self.state, &block);
+        self.state.iter().map(|v| format!("{v:08x}")).collect()
+    }
+}
+
+pub(crate) fn sha256_hex(input: &[u8]) -> String {
+    let mut hasher = Sha256Hasher::new();
+    hasher.update(input);
+    hasher.finalize_hex()
 }
 
 fn cover_cache_dir(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
@@ -665,34 +949,70 @@ async fn bridge(app:tauri::AppHandle, action:String, arg:Option<String>, payload
   if action=="image" {use base64::Engine; let mime=res.headers().get("content-type").and_then(|v|v.to_str().ok()).unwrap_or("").to_owned(); if !matches!(mime.as_str(),"image/png"|"image/jpeg"|"image/webp"|"image/gif"|"image/avif"){return Err("Định dạng ảnh không hỗ trợ".into());} let bytes=res.bytes().map_err(|e|e.to_string())?; Ok(json!(format!("data:{mime};base64,{}",base64::engine::general_purpose::STANDARD.encode(bytes))))}else{let mut value:Value=res.json().map_err(|e|e.to_string())?; if action=="erase_remember" {for field in ["hash_horizontal","hash_vertical","page_id"] {if let Some(item)=value["rule"].get_mut(field){if let Some(n)=item.as_i64(){*item=Value::String(n.to_string());}}}} Ok(value)}
  }).await.map_err(|e|e.to_string())?
 }
-#[tauri::command]
-async fn cover_binary(app: tauri::AppHandle, image_handle: Option<String>, source: Option<String>, url: Option<String>) -> Result<tauri::ipc::Response, String> {
+fn resolve_cover_frame(
+    app: &tauri::AppHandle,
+    pipeline: &CoverPipeline,
+    target: &CoverTarget,
+) -> Result<std::sync::Arc<Vec<u8>>, String> {
     use std::io::Read;
-    const COVER_MAX: usize = 20 * 1024 * 1024;
-    let mut disk_cache_key: Option<String> = None;
-    let payload = if let Some(handle) = image_handle.filter(|h| !h.is_empty()) {
-        if handle.len() != 36 || !handle.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-') {
-            return Err("Ảnh bìa không hợp lệ".into());
+    if let Some(hit) = pipeline.memory_get(target.mem_key()) {
+        return Ok(hit);
+    }
+
+    let (slot, is_leader) = {
+        let mut map = pipeline.inflight.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(existing) = map.get(target.mem_key()) {
+            (existing.clone(), false)
+        } else {
+            let fresh = std::sync::Arc::new(CoverInflightSlot {
+                result: std::sync::Mutex::new(None),
+                cv: std::sync::Condvar::new(),
+            });
+            map.insert(target.mem_key().to_owned(), fresh.clone());
+            (fresh, true)
         }
-        json!({"imageHandle": handle})
-    } else if let (Some(src), Some(raw_url)) = (source.filter(|s| db::is_source_id(s)), url.filter(|u| !u.is_empty())) {
-        if raw_url.len() > 4096 || !(raw_url.starts_with("http://") || raw_url.starts_with("https://")) {
-            return Err("Ảnh bìa không hợp lệ".into());
-        }
-        disk_cache_key = Some(format!("cover_{src}_{}", sha256_hex(format!("cover:v1:{src}:{raw_url}").as_bytes())));
-        json!({"source": src, "url": raw_url})
-    } else {
-        return Err("Ảnh bìa không hợp lệ".into());
     };
-    tauri::async_runtime::spawn_blocking(move || {
-        let cache_dir = cover_cache_dir(&app);
-        if let (Some(ref dir), Some(ref key)) = (&cache_dir, &disk_cache_key) {
-            if let Some(cached) = read_disk_cache_frame(dir, key, COVER_MAX, 5, None) {
-                return Ok(tauri::ipc::Response::new(cached));
+
+    if !is_leader {
+        let deadline = std::time::Instant::now() + Duration::from_secs(50);
+        let mut guard = slot.result.lock().unwrap_or_else(|e| e.into_inner());
+        while guard.is_none() {
+            let Some(rem) = deadline.checked_duration_since(std::time::Instant::now()) else {
+                return Err("Nguồn phản hồi quá chậm, quá thời gian chờ. Vui lòng thử lại.".into());
+            };
+            let (next_g, timeout_res) = slot.cv.wait_timeout(guard, rem).unwrap_or_else(|e| e.into_inner());
+            guard = next_g;
+            if timeout_res.timed_out() && guard.is_none() {
+                return Err("Nguồn phản hồi quá chậm, quá thời gian chờ. Vui lòng thử lại.".into());
             }
         }
+        return guard.as_ref().expect("settled result").clone();
+    }
+
+    let mut leader = InflightLeaderGuard {
+        map: &pipeline.inflight,
+        key: target.mem_key().to_owned(),
+        slot,
+        settled: false,
+    };
+
+    let outcome = (|| -> Result<std::sync::Arc<Vec<u8>>, String> {
+        if let Some(hit) = pipeline.memory_get(target.mem_key()) {
+            return Ok(hit);
+        }
+        let cache_dir = cover_cache_dir(app);
+        if let (Some(ref dir), Some(key)) = (&cache_dir, target.disk_key()) {
+            if let Some(cached) = read_disk_cache_frame(dir, key, COVER_MAX_BYTES, 5, None) {
+                let arc = std::sync::Arc::new(cached);
+                pipeline.memory_insert(target.mem_key().to_owned(), arc.clone());
+                return Ok(arc);
+            }
+        }
+
+        let _permit = pipeline.acquire_bridge_permit();
+        let payload = target.bridge_payload();
         let state = app.state::<State>();
-        let mut bridge = state.0.get(&app)?;
+        let mut bridge = state.0.get(app)?;
         let send_cover = |b: &Bridge| {
             b.client.post(format!("http://127.0.0.1:{}/cover", b.port))
                 .header("X-Bridge-Token", &b.token)
@@ -702,7 +1022,7 @@ async fn cover_binary(app: tauri::AppHandle, image_handle: Option<String>, sourc
         let response = match send_cover(&bridge) {
             Ok(r) => r,
             Err(err) if !err.is_timeout() && (err.is_connect() || !bridge.is_alive()) => {
-                bridge = state.0.restart_and_get(&app, bridge.port)?;
+                bridge = state.0.restart_and_get(app, bridge.port)?;
                 send_cover(&bridge).map_err(|e2| classify_bridge_send_error(&e2).to_string())?
             }
             Err(err) => return Err(classify_bridge_send_error(&err).to_string()),
@@ -718,20 +1038,139 @@ async fn cover_binary(app: tauri::AppHandle, image_handle: Option<String>, sourc
             "image/avif" => 5,
             _ => return Err("Định dạng ảnh không hỗ trợ".into()),
         };
-        if response.content_length().is_some_and(|n| n == 0 || n > COVER_MAX as u64) {
+        if response.content_length().is_some_and(|n| n == 0 || n > COVER_MAX_BYTES as u64) {
             return Err("Phản hồi ảnh bìa không hợp lệ".into());
         }
-        let cap = 1 + response.content_length().unwrap_or(32 * 1024).min(COVER_MAX as u64) as usize;
+        let cap = 1 + response.content_length().unwrap_or(32 * 1024).min(COVER_MAX_BYTES as u64) as usize;
         let mut frame = Vec::with_capacity(cap);
         frame.push(mime_tag);
-        response.take((COVER_MAX + 1) as u64).read_to_end(&mut frame).map_err(|_| "Phản hồi ảnh bìa không hợp lệ".to_string())?;
-        if frame.len() <= 1 || frame.len() > 1 + COVER_MAX {
+        response.take((COVER_MAX_BYTES + 1) as u64).read_to_end(&mut frame).map_err(|_| "Phản hồi ảnh bìa không hợp lệ".to_string())?;
+        if frame.len() <= 1 || frame.len() > 1 + COVER_MAX_BYTES {
             return Err("Phản hồi ảnh bìa không hợp lệ".into());
         }
-        if let (Some(ref dir), Some(ref key)) = (&cache_dir, &disk_cache_key) {
+        if let (Some(ref dir), Some(key)) = (&cache_dir, target.disk_key()) {
             write_disk_cache_frame(dir, key, &frame);
         }
-        Ok(tauri::ipc::Response::new(frame))
+        let arc = std::sync::Arc::new(frame);
+        pipeline.memory_insert(target.mem_key().to_owned(), arc.clone());
+        Ok(arc)
+    })();
+
+    leader.settle(outcome.clone());
+    outcome
+}
+
+fn build_cover_http_response(status: u16, content_type: &str, cache_control: &str, body: Vec<u8>) -> tauri::http::Response<Vec<u8>> {
+    tauri::http::Response::builder()
+        .status(status)
+        .header("Content-Type", content_type)
+        .header("Cache-Control", cache_control)
+        .header("Access-Control-Allow-Origin", "*")
+        .body(body)
+        .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+}
+
+fn handle_kotatsu_cover_protocol(
+    app: &tauri::AppHandle,
+    request: tauri::http::Request<Vec<u8>>,
+    responder: tauri::UriSchemeResponder,
+) {
+    let method = request.method().as_str();
+    let is_head = method == "HEAD";
+    if method != "GET" && !is_head {
+        responder.respond(build_cover_http_response(405, "text/plain; charset=utf-8", "no-store", b"Method Not Allowed".to_vec()));
+        return;
+    }
+    let Ok(parsed_uri) = reqwest::Url::parse(&request.uri().to_string()) else {
+        responder.respond(build_cover_http_response(400, "text/plain; charset=utf-8", "no-store", b"Invalid cover URI".to_vec()));
+        return;
+    };
+    if !matches!(parsed_uri.path(), "/cover" | "cover") {
+        responder.respond(build_cover_http_response(404, "text/plain; charset=utf-8", "no-store", b"Not Found".to_vec()));
+        return;
+    }
+
+    let mut handle: Option<String> = None;
+    let mut source: Option<String> = None;
+    let mut url: Option<String> = None;
+    let mut fallback_url: Option<String> = None;
+    for (k, v) in parsed_uri.query_pairs() {
+        match k.as_ref() {
+            "handle" if !v.is_empty() => handle = Some(v.into_owned()),
+            "source" if !v.is_empty() => source = Some(v.into_owned()),
+            "url" if !v.is_empty() => url = Some(v.into_owned()),
+            "fallback" if !v.is_empty() => fallback_url = Some(v.into_owned()),
+            _ => {}
+        }
+    }
+
+    let primary = match parse_cover_target(handle, source.clone(), url) {
+        Ok(t) => t,
+        Err(msg) => {
+            responder.respond(build_cover_http_response(400, "text/plain; charset=utf-8", "no-store", msg.into_bytes()));
+            return;
+        }
+    };
+    let fallback = match (source, fallback_url) {
+        (Some(src), Some(fb)) if matches!(primary, CoverTarget::Remote { .. }) => {
+            match parse_cover_target(None, Some(src), Some(fb)) {
+                Ok(t) => Some(t),
+                Err(msg) => {
+                    responder.respond(build_cover_http_response(400, "text/plain; charset=utf-8", "no-store", msg.into_bytes()));
+                    return;
+                }
+            }
+        }
+        _ => None,
+    };
+
+    let pipeline = app.state::<CoverPipeline>();
+    if let Some(frame) = pipeline.memory_get(primary.mem_key()) {
+        if let Some(mime) = frame.first().copied().and_then(cover_mime_from_tag) {
+            let body = if is_head { Vec::new() } else { frame[1..].to_vec() };
+            responder.respond(build_cover_http_response(200, mime, "public, max-age=31536000, immutable", body));
+            return;
+        }
+    }
+
+    let app_handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let pipeline = app_handle.state::<CoverPipeline>();
+        let result = match resolve_cover_frame(&app_handle, &pipeline, &primary) {
+            Ok(frame) => Ok(frame),
+            Err(err) if matches!(err.as_str(), "cover_missing" | "cover_unsupported") => {
+                if let Some(ref fb) = fallback {
+                    resolve_cover_frame(&app_handle, &pipeline, fb)
+                } else {
+                    Err(err)
+                }
+            }
+            Err(err) => Err(err),
+        };
+        match result {
+            Ok(frame) => {
+                if let Some(mime) = frame.first().copied().and_then(cover_mime_from_tag) {
+                    let body = if is_head { Vec::new() } else { frame[1..].to_vec() };
+                    responder.respond(build_cover_http_response(200, mime, "public, max-age=31536000, immutable", body));
+                } else {
+                    responder.respond(build_cover_http_response(502, "text/plain; charset=utf-8", "no-store", b"Unsupported cover format".to_vec()));
+                }
+            }
+            Err(err) => {
+                let status = if matches!(err.as_str(), "cover_missing" | "cover_unsupported") { 404 } else { 502 };
+                responder.respond(build_cover_http_response(status, "text/plain; charset=utf-8", "no-store", err.into_bytes()));
+            }
+        }
+    });
+}
+
+#[tauri::command]
+async fn cover_binary(app: tauri::AppHandle, image_handle: Option<String>, source: Option<String>, url: Option<String>) -> Result<tauri::ipc::Response, String> {
+    let target = parse_cover_target(image_handle, source, url)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let pipeline = app.state::<CoverPipeline>();
+        let frame = resolve_cover_frame(&app, &pipeline, &target)?;
+        Ok(tauri::ipc::Response::new(frame.as_ref().clone()))
     }).await.map_err(|e| e.to_string())?
 }
 
@@ -1088,7 +1527,7 @@ fn ensure_webview2_data_dir() {
     }
 }
 
-fn main(){configure_portable_env(); ensure_webview2_data_dir(); let launch=parse_launch_target_from(std::env::args()); let app=tauri::Builder::default().plugin(tauri_plugin_dialog::init()).manage(State(LazyBridge::spawn())).manage(LaunchTarget(std::sync::Mutex::new(launch))).setup(|app| { let handle = app.handle().clone(); { let state = handle.state::<State>(); let _ = state.0.verify_coord.app_handle.set(handle.clone()); } let db_path = db::app_database_path(&handle)?; let sync_enabled = db::is_lan_sync_enabled_in_db(&db_path); let sync_svc = lan_sync::LanSyncService::start(db_path, Some(handle.clone()), sync_enabled); handle.manage(sync_svc); if let Some(window) = app.get_webview_window("main") { if let Some(icon) = handle.default_window_icon() { let _ = window.set_icon(icon.clone()); } window_bounds::install(window.clone()); let main_close_app = handle.clone(); window.on_window_event(move |event| { if matches!(event, tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed) { main_close_app.state::<State>().0.verify_coord.shutting_down.store(true, std::sync::atomic::Ordering::SeqCst); if let Some(v) = main_close_app.get_webview_window("verify") { let _ = v.destroy(); } } }); } let bg_handle = handle.clone(); tauri::async_runtime::spawn_blocking(move || { let state = bg_handle.state::<State>(); if let Some(bridge) = state.0.peek_ready() { let _ = ensure_domains_synced(&bg_handle, &bridge); let _ = sync_rules(&bg_handle, &bridge); } }); Ok(()) }).invoke_handler(tauri::generate_handler![bridge,cover_binary,favicon_binary,get_verified_sources,page_binary,open_external_url,open_verify_window,toggle_window_fullscreen,set_window_cursor_position,create_manga_shortcut,take_launch_target,get_source_domains,set_source_domain,db::get_library_snapshot,db::get_manga_overrides,db::set_manga_override,db::list_dismissed_manga,db::set_dismissed_manga,db::replace_manga_source,db::create_category,db::rename_category,db::delete_category,db::set_manga_categories,db::update_saved_manga_cover,db::remove_history_item,db::toggle_bookmark,db::remove_bookmark,db::update_source_state,db::set_sources_enabled,sync_erase_rules,db::get_settings,db::update_settings,db::list_hidden_images,db::add_hidden_image,db::delete_hidden_image,db::inspect_backup,db::import_backup,db::backup_view,db::export_backup,db::save_history_progress,db::toggle_favourite,lan_sync::lan_sync_status,lan_sync::lan_sync_set_enabled,lan_sync::lan_sync_discover,lan_sync::lan_sync_sync_now,lan_sync::lan_sync_add_peer,lan_sync::lan_sync_remove_peer,lan_sync::lan_sync_poke]).build(tauri::generate_context!()).expect("Windows application startup failed"); app.run(|handle,event|{if matches!(event, tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. }){if let Some(svc) = handle.try_state::<std::sync::Arc<lan_sync::LanSyncService>>() { svc.shutdown(); } handle.state::<State>().0.shutdown();}});}
+fn main(){configure_portable_env(); ensure_webview2_data_dir(); let launch=parse_launch_target_from(std::env::args()); let app=tauri::Builder::default().plugin(tauri_plugin_dialog::init()).manage(State(LazyBridge::spawn())).manage(CoverPipeline::new()).manage(LaunchTarget(std::sync::Mutex::new(launch))).register_asynchronous_uri_scheme_protocol("kotatsu-cover", |ctx, request, responder| { handle_kotatsu_cover_protocol(ctx.app_handle(), request, responder); }).setup(|app| { let handle = app.handle().clone(); { let state = handle.state::<State>(); let _ = state.0.verify_coord.app_handle.set(handle.clone()); } let bg_handle = handle.clone(); tauri::async_runtime::spawn_blocking(move || { let state = bg_handle.state::<State>(); if let Ok(bridge) = state.0.wait_ready() { warm_bridge_once(&bg_handle, &bridge); } }); let db_path = db::app_database_path(&handle)?; let sync_enabled = db::is_lan_sync_enabled_in_db(&db_path); let sync_svc = lan_sync::LanSyncService::start(db_path, Some(handle.clone()), sync_enabled); handle.manage(sync_svc); if let Some(window) = app.get_webview_window("main") { if let Some(icon) = handle.default_window_icon() { let _ = window.set_icon(icon.clone()); } window_bounds::install(window.clone()); let main_close_app = handle.clone(); window.on_window_event(move |event| { if matches!(event, tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed) { main_close_app.state::<State>().0.verify_coord.shutting_down.store(true, std::sync::atomic::Ordering::SeqCst); if let Some(v) = main_close_app.get_webview_window("verify") { let _ = v.destroy(); } } }); } Ok(()) }).invoke_handler(tauri::generate_handler![bridge,cover_binary,favicon_binary,get_verified_sources,page_binary,open_external_url,open_verify_window,toggle_window_fullscreen,set_window_cursor_position,create_manga_shortcut,take_launch_target,get_source_domains,set_source_domain,db::get_library_snapshot,db::get_manga_overrides,db::set_manga_override,db::list_dismissed_manga,db::set_dismissed_manga,db::replace_manga_source,db::create_category,db::rename_category,db::delete_category,db::set_manga_categories,db::update_saved_manga_cover,db::remove_history_item,db::toggle_bookmark,db::remove_bookmark,db::update_source_state,db::set_sources_enabled,sync_erase_rules,db::get_settings,db::update_settings,db::list_hidden_images,db::add_hidden_image,db::delete_hidden_image,db::inspect_backup,db::import_backup,db::backup_view,db::export_backup,db::save_history_progress,db::toggle_favourite,lan_sync::lan_sync_status,lan_sync::lan_sync_set_enabled,lan_sync::lan_sync_discover,lan_sync::lan_sync_sync_now,lan_sync::lan_sync_add_peer,lan_sync::lan_sync_remove_peer,lan_sync::lan_sync_poke,updater::check_app_update,updater::download_and_install_update]).build(tauri::generate_context!()).expect("Windows application startup failed"); app.run(|handle,event|{if matches!(event, tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. }){if let Some(svc) = handle.try_state::<std::sync::Arc<lan_sync::LanSyncService>>() { svc.shutdown(); } handle.state::<State>().0.shutdown();}});}
 
 fn validate_external_url(raw: &str) -> Result<String, String> {
     if raw.is_empty() || raw.len()>2048 || raw.chars().any(|c|c.is_whitespace()||c.is_control()||matches!(c,'\''|'"'|'\\')) { return Err("Đường dẫn không hợp lệ".into()); }
@@ -2636,6 +3075,7 @@ fn classifies_timeout_and_recovers_dead_lazy_bridge() {
     let dead_bridge = std::sync::Arc::new(Bridge {
         domains_synced_fast: std::sync::atomic::AtomicBool::new(false),
         domains_synced: std::sync::Mutex::new(false),
+        warmed: std::sync::atomic::AtomicBool::new(false),
         sync_lock: std::sync::Mutex::new(()),
         verify_urls: std::sync::Mutex::new(std::collections::HashMap::new()),
         verified_sources: std::sync::Mutex::new(Vec::new()),
@@ -2664,4 +3104,26 @@ fn classifies_timeout_and_recovers_dead_lazy_bridge() {
         }
     }
     lazy.shutdown();
+}
+
+#[cfg(test)]
+#[test]
+fn cover_memory_cache_evicts_lru_and_validates_targets() {
+    let mut cache = CoverMemoryCache::new(2, 10);
+    let f1 = std::sync::Arc::new(vec![1u8, 2, 3, 4]);
+    let f2 = std::sync::Arc::new(vec![2u8, 5, 6, 7]);
+    let f3 = std::sync::Arc::new(vec![3u8, 8, 9, 10]);
+    cache.insert("k1".into(), f1.clone());
+    cache.insert("k2".into(), f2.clone());
+    assert_eq!(cache.get("k1").as_deref(), Some(f1.as_ref())); // k1 becomes MRU, k2 becomes LRU
+    cache.insert("k3".into(), f3.clone()); // evicts k2
+    assert!(cache.get("k2").is_none());
+    assert_eq!(cache.get("k1").as_deref(), Some(f1.as_ref()));
+    assert_eq!(cache.get("k3").as_deref(), Some(f3.as_ref()));
+
+    assert!(parse_cover_target(None, Some("TRUYENQQ".into()), Some("https://example.com/a.jpg".into())).is_ok());
+    assert!(parse_cover_target(Some("00000000-0000-0000-0000-000000000001".into()), None, None).is_ok());
+    assert!(parse_cover_target(Some("bad".into()), None, None).is_err());
+    assert!(parse_cover_target(None, Some("bad-src".into()), Some("https://example.com/a.jpg".into())).is_err());
+    assert!(parse_cover_target(None, Some("TRUYENQQ".into()), Some("ftp://example.com/a.jpg".into())).is_err());
 }

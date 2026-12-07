@@ -1,6 +1,7 @@
 // src/api.ts — TypeScript / Tauri IPC / Windows
 import {invoke} from '@tauri-apps/api/core';
-import type {AlternativeSortOrder,ChapterCountItem,DiscoverContentType,DiscoverForYouResult,DiscoverTopResult,DiscoverWindow,FilterCapabilities,MangaDetail,MangaSeed,PageImagePayload,Region,ReaderSettings,Alternatives,Related,GlobalSearchResult,SourceProbeResult,LanSyncStatus,LanSyncRunResult} from './types';
+import type {AlternativeSortOrder,AppUpdateInfo,ChapterCountItem,DiscoverContentType,DiscoverForYouResult,DiscoverTopResult,DiscoverWindow,FilterCapabilities,MangaDetail,MangaSeed,PageImagePayload,Region,ReaderSettings,Alternatives,Related,GlobalSearchResult,SourceProbeResult,LanSyncStatus,LanSyncRunResult} from './types';
+import {PagesCache,PrewarmedPageCache,createLimiter} from './utils';
 export type DiscoverLibraryRow={source:string;id:string;url:string;publicUrl?:string;coverUrl?:string;title:string;altTitles?:string[];tags?:string[];percent?:number;chapters?:number;updatedAt?:number;isFavourite?:boolean};
 export type DiscoverDismissedRow={source:string;mangaId:string;title:string;tags?:string[]};
 export type ApiClient = <T>(command:string,args?:Record<string,unknown>)=>Promise<T>;
@@ -19,8 +20,14 @@ export type Preview={sections:Record<string,number>;identity_present:boolean};
 export type Category={category_id:string;title:string;sort_key:number};
 export type HiddenImage={created_at:number;manga_title?:string;page_id?:string;removes_rows?:boolean;has_keypoints:boolean};
 export function backupManga(m:MangaSeed){return {id:m.id,title:m.title,source:m.source,url:m.url,public_url:m.publicUrl,cover_url:m.coverUrl,large_cover_url:m.largeCoverUrl,rating:m.rating??-1,author:m.authors?.join(', '),alt_title:m.altTitles?.join(', '),state:m.state,content_rating:m.contentRating,tags:m.tags??[]};}
+const PAGES_CACHE_TTL_MS = 5 * 60 * 1000;
+const PAGES_CACHE_MAX = 200;
+
 export function createApi(call:ApiClient=invoke) {
   const bridge=<T,>(action:string,arg?:string,payload?:unknown)=>call<T>('bridge',{action,arg,payload});
+  const pagesCache = new PagesCache<PageItem>({ ttlMs: PAGES_CACHE_TTL_MS, maxEntries: PAGES_CACHE_MAX });
+  const peekPages = (handle: string): PageItem[] | undefined => pagesCache.peek(handle);
+  const pages = (handle: string): Promise<PageItem[]> => pagesCache.getOrLoad(handle, () => bridge<PageItem[]>('pages', handle));
   return {
     call, sources:()=>bridge<Source[]>('sources'),
     allSources:()=>bridge<Source[]>('sources_all'),
@@ -57,7 +64,8 @@ export function createApi(call:ApiClient=invoke) {
     },
     verifiedSources:()=>call<string[]>('get_verified_sources'),
     librarySnapshot:()=>call<LibrarySnapshot>('get_library_snapshot'),
-    pages:(handle:string)=>bridge<PageItem[]>('pages',handle),
+    pages,
+    peekPages,
     page:(pageHandle:string,applyErase=true)=>bridge<PageImagePayload>('page_image',undefined,{pageHandle,applyErase}),
     pageBinary:async(pageHandle:string,applyErase=true):Promise<PageImagePayload>=>{
       const frame=await call<ArrayBuffer>('page_binary',{pageHandle,applyErase});
@@ -120,7 +128,87 @@ export function createApi(call:ApiClient=invoke) {
     lanSyncAddPeer:(address:string)=>call<LanSyncStatus>('lan_sync_add_peer',{address}),
     lanSyncRemovePeer:(address:string)=>call<LanSyncStatus>('lan_sync_remove_peer',{address}),
     lanSyncPoke:()=>call<void>('lan_sync_poke'),
+    checkAppUpdate:()=>call<AppUpdateInfo>('check_app_update'),
+    downloadAndInstallUpdate:(downloadUrl:string,assetName:string,expectedSha256?:string|null)=>call<string>('download_and_install_update',{downloadUrl,assetName,expectedSha256:expectedSha256??null}),
   };
 }
 export type Api=ReturnType<typeof createApi>;
 export const api=createApi();
+
+const prewarmedPages = new PrewarmedPageCache<PageImagePayload>({
+  maxEntries: 12,
+  maxBytes: 48 * 1024 * 1024,
+  ttlMs: 5 * 60 * 1000,
+});
+const prewarmInFlight = new Map<string, Promise<void>>();
+const prewarmClaimed = new Set<string>();
+const prewarmLimit = createLimiter(2);
+const prewarmKey = (pageHandle: string, applyErase = true) => `${pageHandle}:${applyErase ? 1 : 0}`;
+
+/** Fetches and off-thread decodes upcoming chapter page binaries into a bounded LRU cache. */
+export async function prewarmPageBinaries(pageHandles: readonly string[], applyErase = true): Promise<void> {
+  const unique: string[] = [];
+  const seen = new Set<string>();
+  for (const h of pageHandles) {
+    if (!h || seen.has(h)) continue;
+    seen.add(h);
+    unique.push(h);
+    if (unique.length >= 12) break;
+  }
+  await Promise.all(unique.map((handle) => {
+    const key = prewarmKey(handle, applyErase);
+    if (prewarmedPages.has(key)) return Promise.resolve();
+    const pending = prewarmInFlight.get(key);
+    if (pending) return pending;
+    prewarmClaimed.delete(key);
+    const task = prewarmLimit(async () => {
+      if (prewarmClaimed.has(key) || prewarmedPages.has(key)) return;
+      const payload = await api.pageBinary(handle, applyErase);
+      if (prewarmClaimed.delete(key)) {
+        if (payload.isBlobUrl && payload.dataUrl) {
+          try { URL.revokeObjectURL(payload.dataUrl); } catch { /* ignore */ }
+        }
+        return;
+      }
+      let decodedImg: HTMLImageElement | undefined;
+      if (payload.status !== 'hidden' && payload.dataUrl && typeof Image !== 'undefined') {
+        const img = new Image();
+        img.decoding = 'async';
+        img.src = payload.dataUrl;
+        if (typeof img.decode === 'function') {
+          await img.decode().catch(() => {});
+        }
+        decodedImg = img;
+      }
+      if (prewarmClaimed.delete(key)) {
+        if (decodedImg) {
+          try { decodedImg.src = ''; } catch { /* ignore */ }
+        }
+        if (payload.isBlobUrl && payload.dataUrl) {
+          try { URL.revokeObjectURL(payload.dataUrl); } catch { /* ignore */ }
+        }
+        return;
+      }
+      const estBytes = payload.status === 'hidden'
+        ? 256
+        : Math.max(256 * 1024, Math.round((payload.width ?? 800) * (payload.height ?? 1200) * 0.5));
+      prewarmedPages.set(key, payload, estBytes, decodedImg);
+    }).catch(() => {}).finally(() => {
+      prewarmClaimed.delete(key);
+      if (prewarmInFlight.get(key) === task) prewarmInFlight.delete(key);
+    });
+    prewarmInFlight.set(key, task);
+    return task;
+  }));
+}
+
+/** Pops a prewarmed page binary payload and transfers blob URL ownership to the caller. */
+export function takePrewarmedPageBinary(pageHandle: string, applyErase = true): PageImagePayload | undefined {
+  const key = prewarmKey(pageHandle, applyErase);
+  const hit = prewarmedPages.take(key);
+  if (hit) return hit;
+  if (prewarmInFlight.has(key)) {
+    prewarmClaimed.add(key);
+  }
+  return undefined;
+}

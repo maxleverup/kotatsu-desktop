@@ -200,3 +200,161 @@ export function computeInfinitePrefetchTarget(params:{
  }
  return Math.min(target,loadedPages+3);
 }
+
+export type PrewarmedPageEntry<T> = {
+  payload: T;
+  cost: number;
+  image?: { src: string };
+  expiresAt: number;
+};
+
+/** Bounded LRU+TTL cache for prewarmed page binaries that revokes blob URLs on eviction. */
+export class PrewarmedPageCache<T extends { dataUrl?: string; isBlobUrl?: boolean }> {
+  private entries = new Map<string, PrewarmedPageEntry<T>>();
+  private size = 0;
+  private readonly maxEntries: number;
+  private readonly maxBytes: number;
+  private readonly ttlMs: number;
+  private readonly revoke: (payload: T) => void;
+
+  constructor(options?: { maxEntries?: number; maxBytes?: number; ttlMs?: number; revoke?: (payload: T) => void }) {
+    this.maxEntries = Math.max(1, options?.maxEntries ?? 12);
+    this.maxBytes = Math.max(1024, options?.maxBytes ?? 48 * 1024 * 1024);
+    this.ttlMs = Math.max(1000, options?.ttlMs ?? 5 * 60 * 1000);
+    this.revoke = options?.revoke ?? ((payload) => {
+      if (payload.isBlobUrl && payload.dataUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+        try { URL.revokeObjectURL(payload.dataUrl); } catch { /* ignore */ }
+      }
+    });
+  }
+
+  private releaseEntry(entry: PrewarmedPageEntry<T>, keepUrl = false): void {
+    if (entry.image) {
+      try { entry.image.src = ''; } catch { /* ignore */ }
+    }
+    if (!keepUrl) {
+      this.revoke(entry.payload);
+    }
+  }
+
+  private pruneExpired(now: number): void {
+    for (const [key, entry] of this.entries) {
+      if (entry.expiresAt <= now) {
+        this.size -= entry.cost;
+        this.entries.delete(key);
+        this.releaseEntry(entry);
+      }
+    }
+  }
+
+  has(key: string, now = Date.now()): boolean {
+    const found = this.entries.get(key);
+    if (!found) return false;
+    if (found.expiresAt <= now) {
+      this.size -= found.cost;
+      this.entries.delete(key);
+      this.releaseEntry(found);
+      return false;
+    }
+    return true;
+  }
+
+  set(key: string, payload: T, byteCost: number, image?: { src: string }, now = Date.now()): void {
+    this.pruneExpired(now);
+    const cost = Math.max(1, Math.trunc(byteCost));
+    if (cost > this.maxBytes) {
+      if (image) {
+        try { image.src = ''; } catch { /* ignore */ }
+      }
+      this.revoke(payload);
+      return;
+    }
+    const prev = this.entries.get(key);
+    if (prev) {
+      this.size -= prev.cost;
+      this.entries.delete(key);
+      this.releaseEntry(prev, prev.payload.dataUrl !== undefined && prev.payload.dataUrl === payload.dataUrl);
+    }
+    const entry: PrewarmedPageEntry<T> = { payload, cost, image, expiresAt: now + this.ttlMs };
+    this.entries.set(key, entry);
+    this.size += cost;
+    while (this.entries.size > this.maxEntries || this.size > this.maxBytes) {
+      const oldest = this.entries.entries().next().value;
+      if (!oldest) break;
+      this.size -= oldest[1].cost;
+      this.entries.delete(oldest[0]);
+      this.releaseEntry(oldest[1]);
+    }
+  }
+
+  take(key: string, now = Date.now()): T | undefined {
+    const found = this.entries.get(key);
+    if (!found) return undefined;
+    this.size -= found.cost;
+    this.entries.delete(key);
+    if (found.expiresAt <= now) {
+      this.releaseEntry(found);
+      return undefined;
+    }
+    if (found.image) {
+      try { found.image.src = ''; } catch { /* ignore */ }
+    }
+    return found.payload;
+  }
+
+  clear(): void {
+    for (const entry of this.entries.values()) {
+      this.releaseEntry(entry);
+    }
+    this.entries.clear();
+    this.size = 0;
+  }
+}
+
+/** Bounded LRU+TTL cache with in-flight coalescing for chapter page lists. */
+export class PagesCache<T> {
+  private cache = new Map<string, { items: T[]; expiresAt: number }>();
+  private inFlight = new Map<string, Promise<T[]>>();
+  private readonly ttlMs: number;
+  private readonly maxEntries: number;
+
+  constructor(options?: { ttlMs?: number; maxEntries?: number }) {
+    this.ttlMs = Math.max(1000, options?.ttlMs ?? 5 * 60 * 1000);
+    this.maxEntries = Math.max(1, options?.maxEntries ?? 200);
+  }
+
+  peek(handle: string, now = Date.now()): T[] | undefined {
+    const hit = this.cache.get(handle);
+    if (!hit) return undefined;
+    if (hit.expiresAt <= now) {
+      this.cache.delete(handle);
+      return undefined;
+    }
+    this.cache.delete(handle);
+    this.cache.set(handle, hit);
+    return hit.items;
+  }
+
+  getOrLoad(handle: string, loader: () => Promise<T[]>, now = Date.now()): Promise<T[]> {
+    const cached = this.peek(handle, now);
+    if (cached) return Promise.resolve(cached);
+    const pending = this.inFlight.get(handle);
+    if (pending) return pending;
+    const task = loader().then((items) => {
+      if (items.length > 0) {
+        this.cache.delete(handle);
+        this.cache.set(handle, { items, expiresAt: Date.now() + this.ttlMs });
+        while (this.cache.size > this.maxEntries) {
+          const oldest = this.cache.keys().next().value;
+          if (oldest === undefined) break;
+          this.cache.delete(oldest);
+        }
+      }
+      return items;
+    }).finally(() => {
+      if (this.inFlight.get(handle) === task) this.inFlight.delete(handle);
+    });
+    this.inFlight.set(handle, task);
+    return task;
+  }
+}

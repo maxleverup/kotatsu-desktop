@@ -1,9 +1,9 @@
 // src/components/MangaDetailView.tsx — React / WebView2 / Windows
 import {VerifyHandoffButton,isVerificationError} from './VerifyHandoffButton';
-import {useEffect,useId,useLayoutEffect,useRef,useState,type PointerEvent as ReactPointerEvent} from 'react';
+import {memo,useCallback,useEffect,useId,useLayoutEffect,useMemo,useRef,useState,type PointerEvent as ReactPointerEvent,type Ref} from 'react';
 import {save} from '@tauri-apps/plugin-dialog';
 import {ArrowLeft,ArrowLeftRight,ArrowUpDown,Bookmark,Check,ChevronDown,ExternalLink,Eye,EyeOff,Globe,Heart,HeartOff,Layers,LayoutGrid,Link2,List,MoreVertical,Pencil,Play,RefreshCw,Search,Share2,Star,Trash2} from 'lucide-react';
-import {api,type Category,type MangaOverride} from '../api';
+import {api,prewarmPageBinaries,type Category,type MangaOverride} from '../api';
 import {tabs,type ChapterItem,type DetailSession,type MangaDetail,type MangaSeed,type Resume,type TagItem} from '../types';
 import {cleanDescription,dedupeTags,formatReadingTime} from '../utils';
 import {useI18n} from '../i18n';
@@ -58,19 +58,40 @@ type Props={
 
 const status:Record<string,string>={ONGOING:'Đang tiến hành',FINISHED:'Hoàn thành',ABANDONED:'Ngừng phát hành',PAUSED:'Tạm dừng',HIATUS:'Tạm dừng',UPCOMING:'Sắp phát hành',RESTRICTED:'Hạn chế'};
 const date=new Intl.DateTimeFormat('vi-VN',{day:'numeric',month:'short',year:'numeric'});
+const CHAPTER_WINDOW_THRESHOLD=100;
+const CHAPTER_INITIAL_WINDOW=90;
+const CHAPTER_WINDOW_STEP=80;
+function computeChapterRange(total:number,anchor:number){
+ if(total<=CHAPTER_WINDOW_THRESHOLD)return {start:0,end:total};
+ if(anchor>=0){
+  let start=Math.max(0,anchor-30);
+  const end=Math.min(total,start+CHAPTER_INITIAL_WINDOW);
+  if(end===total)start=Math.max(0,total-CHAPTER_INITIAL_WINDOW);
+  return {start,end};
+ }
+ return {start:0,end:Math.min(total,CHAPTER_INITIAL_WINDOW)};
+}
+type ChapterRowProps={chapter:ChapterItem;status:'current'|'read'|'unread'|undefined;isCurrent:boolean;isBookmarked:boolean;onOpen:(c:ChapterItem)=>void;rowRef?:Ref<HTMLButtonElement>};
+const ChapterRow=memo(function ChapterRow({chapter,status:st,isCurrent,isBookmarked,onOpen,rowRef}:ChapterRowProps){
+ const formattedDate=chapter.uploadDate&&chapter.uploadDate<=8.64e15?date.format(chapter.uploadDate):null;
+ const sub=[chapter.number!=null?`#${chapter.number}`:null,formattedDate,chapter.branch,chapter.scanlator!==chapter.branch?chapter.scanlator:null].filter(Boolean).join(' · ');
+ return <button ref={rowRef} data-read-status={st} className="chapter-row" aria-current={isCurrent?'true':undefined} onClick={()=>onOpen(chapter)}><span className="chapter-copy"><span>{chapterName(chapter)}</span><span className="chapter-sub">{sub}</span></span><span className="chapter-badges">{isBookmarked&&<Bookmark aria-label="Có dấu trang"/>}{st==='read'&&<Check className="chapter-read-icon" aria-label="Đã đọc"/>}{st==='current'&&<Play className="chapter-read-icon" aria-label="Đang đọc"/>}</span></button>;
+});
 
-export function MangaDetailView(p:Props){
+export const MangaDetailView=memo(function MangaDetailView(p:Props){
  const {t:tr,langLabel,filterLabel}=useI18n();
  const {session,override}=p,d=session.detail;
- const raw={...session.seed,...d,coverHandle:d?.coverHandle??session.seed.coverHandle,coverUrl:d?.coverUrl??session.seed.coverUrl};
- const m:MangaSeed={
-  ...raw,
-  title:override?.title||raw.title,
-  coverUrl:override?.coverUrl||raw.coverUrl,
-  largeCoverUrl:override?.coverUrl?override.coverUrl:raw.largeCoverUrl,
-  coverHandle:override?.coverUrl?undefined:raw.coverHandle,
-  contentRating:override?.contentRating||raw.contentRating,
- };
+ const m=useMemo<MangaSeed>(()=>{
+  const raw={...session.seed,...d,coverHandle:d?.coverHandle??session.seed.coverHandle,coverUrl:d?.coverUrl??session.seed.coverUrl};
+  return {
+   ...raw,
+   title:override?.title||raw.title,
+   coverUrl:override?.coverUrl||raw.coverUrl,
+   largeCoverUrl:override?.coverUrl?override.coverUrl:raw.largeCoverUrl,
+   coverHandle:override?.coverUrl?undefined:raw.coverHandle,
+   contentRating:override?.contentRating||raw.contentRating,
+  };
+ },[session.seed,d,override]);
  const [readFilter,setReadFilter]=useState('all');
  const [query,Q]=useState(''),[branch,B]=useState<string|null>(null),[grid,G]=useState(false),[expanded,E]=useState(false),[manager,M]=useState(false),[title,T]=useState(''),[busy,S]=useState(false),[error,F]=useState(''),[note,N]=useState(''),[backdrop,setBackdrop]=useState<string>(),[search,showSearch]=useState(false),[menu,showMenu]=useState(false),[onlyBookmarked,setOnlyBookmarked]=useState(false),[scrolled,setScrolled]=useState(false);
  const [discoveryTrigger,setDiscoveryTrigger]=useState<DiscoveryTrigger>(),discovery=useRef<HTMLDivElement>(null),infoPaneRef=useRef<HTMLElement>(null);
@@ -81,6 +102,23 @@ export function MangaDetailView(p:Props){
  const [drawer,setDrawer]=useState(false),sheet=useRef<HTMLElement>(null),handle=useRef<HTMLButtonElement>(null),dockHeaderRef=useRef<HTMLElement>(null),sheetId=useId();
  const swipe=useRef<{id:number;startY:number;lastY:number;lastT:number;vy:number;moved:boolean}|null>(null),suppressClick=useRef(false);
  const prewarmedRef=useRef(new Set<string>());
+ const backdropTaskRef=useRef<{raf:number;timer:number|undefined}>({raf:0,timer:undefined});
+ const handleCoverLoaded=useCallback((url?:string)=>{
+  if(backdropTaskRef.current.raf){cancelAnimationFrame(backdropTaskRef.current.raf);backdropTaskRef.current.raf=0;}
+  if(backdropTaskRef.current.timer!==undefined){window.clearTimeout(backdropTaskRef.current.timer);backdropTaskRef.current.timer=undefined;}
+  if(!url){setBackdrop(undefined);return;}
+  backdropTaskRef.current.raf=requestAnimationFrame(()=>{
+   backdropTaskRef.current.raf=0;
+   backdropTaskRef.current.timer=window.setTimeout(()=>{
+    backdropTaskRef.current.timer=undefined;
+    setBackdrop(url);
+   },48);
+  });
+ },[]);
+ useEffect(()=>()=>{
+  if(backdropTaskRef.current.raf)cancelAnimationFrame(backdropTaskRef.current.raf);
+  if(backdropTaskRef.current.timer!==undefined)window.clearTimeout(backdropTaskRef.current.timer);
+ },[]);
  const modal=portrait&&drawer&&p.active;
 
  useEffect(()=>{
@@ -174,14 +212,17 @@ export function MangaDetailView(p:Props){
   else if(Math.abs(dy)>=28){setDrawer(dy<0);}
  };
  const bookmark=!p.bookmarkUsed&&session.resume?.fromBookmark?session.resume:undefined;
- const tags=dedupeTags(m.tags?.length?m.tags:session.seed.tags??[]);
- const desc=cleanDescription(d?.description),resume=bookmark??p.historyResume??(session.resume?.fromBookmark?undefined:session.resume);
- const all=(d?.chapters??[]).map((c,i)=>({c,i}));
- const branches=[...new Set(all.map(({c})=>c.branch??''))];
- const sorted=[...all].sort((a,b)=>(a.c.number??Infinity)-(b.c.number??Infinity)||a.i-b.i);
- const historyIndex=sorted.findIndex(({c})=>c.id===p.historyResume?.chapterId);
+ const tags=useMemo(()=>dedupeTags(m.tags?.length?m.tags:session.seed.tags??[]),[m.tags,session.seed.tags]);
+ const desc=useMemo(()=>cleanDescription(d?.description),[d?.description]);
+ const resume=bookmark??p.historyResume??(session.resume?.fromBookmark?undefined:session.resume);
+ const all=useMemo(()=>(d?.chapters??[]).map((c,i)=>({c,i})),[d?.chapters]);
+ const branches=useMemo(()=>[...new Set(all.map(({c})=>c.branch??''))],[all]);
+ const sorted=useMemo(()=>[...all].sort((a,b)=>(a.c.number??Infinity)-(b.c.number??Infinity)||a.i-b.i),[all]);
+ const sortedChapters=useMemo(()=>sorted.map(({c})=>c),[sorted]);
+ const historyIndex=useMemo(()=>sorted.findIndex(({c})=>c.id===p.historyResume?.chapterId),[sorted,p.historyResume?.chapterId]);
  const historyProgress=typeof p.historyPercent==='number'&&Number.isFinite(p.historyPercent)?Math.min(1,Math.max(0,p.historyPercent)):undefined;
- const match=sorted.find(row=>row.c.id===resume?.chapterId),first=match??sorted.find(({c})=>branch===null||(c.branch??'')===branch);
+ const match=useMemo(()=>sorted.find(row=>row.c.id===resume?.chapterId),[sorted,resume?.chapterId]);
+ const first=useMemo(()=>match??sorted.find(({c})=>branch===null||(c.branch??'')===branch),[match,sorted,branch]);
  useEffect(()=>{
   const ch=first?.c;
   if(!p.active||!d||!ch?.chapterHandle||prewarmedRef.current.has(ch.chapterHandle))return;
@@ -195,7 +236,10 @@ export function MangaDetailView(p:Props){
     if(!live||!list.length)return;
     const from=Math.min(startPage,list.length-1);
     const slice=list.slice(from,from+4).map(item=>item.pageHandle);
-    if(slice.length)void api.prefetch(slice,true).catch(()=>{});
+    if(slice.length){
+     void api.prefetch(slice,true).catch(()=>{});
+     void prewarmPageBinaries(slice.slice(0,2),true).catch(()=>{});
+    }
    }).catch(()=>{prewarmedRef.current.delete(handle);});
   },240);
   return()=>{live=false;window.clearTimeout(timer);};
@@ -214,16 +258,76 @@ export function MangaDetailView(p:Props){
   if(dockHeaderRef.current)ro.observe(dockHeaderRef.current);
   return()=>ro.disconnect();
  },[portrait,modal,first,d]);
- const open=(chapter:ChapterItem,incognito=false)=>{if(!d)return;setDrawer(false);setReadMenuOpen(false);const chapters=sorted.map(row=>row.c).filter(c=>(c.branch??'')===(chapter.branch??''));const keep=!incognito&&chapter.id===resume?.chapterId;p.onOpenReader({...d,...m,chapters},chapters.indexOf(chapter),keep?resume?.page??0:0,keep?resume?.scroll??0:0,keep&&!!bookmark,incognito);};
- const statuses=getChapterStatusMap(sorted.map(({c})=>c),match?.c.id,p.readChapterIds,p.historyResume?.chapterId??(!bookmark?match?.c.id:undefined));
+ const open=useCallback((chapter:ChapterItem,incognito=false)=>{if(!d)return;setDrawer(false);setReadMenuOpen(false);const chapters=sorted.map(row=>row.c).filter(c=>(c.branch??'')===(chapter.branch??''));const keep=!incognito&&chapter.id===resume?.chapterId;p.onOpenReader({...d,...m,chapters},chapters.indexOf(chapter),keep?resume?.page??0:0,keep?resume?.scroll??0:0,keep&&!!bookmark,incognito);},[d,sorted,resume,p.onOpenReader,m,bookmark]);
+ const openChapterRef=useRef(open);openChapterRef.current=open;
+ const handleOpenChapter=useCallback((chapter:ChapterItem)=>openChapterRef.current(chapter),[ ]);
+ const statuses=useMemo(()=>getChapterStatusMap(sortedChapters,match?.c.id,p.readChapterIds,p.historyResume?.chapterId??(!bookmark?match?.c.id:undefined)),[sortedChapters,match?.c.id,p.readChapterIds,p.historyResume?.chapterId,bookmark]);
  const term=query.normalize('NFKC').trim().toLocaleLowerCase('vi');
- const found=sorted.filter(({c})=>{
-  const st=statuses.get(c.id);
-  return (branch===null||(c.branch??'')===branch)&&(!onlyBookmarked||p.bookmarkedChapters.has(c.id))&&
-   (readFilter==='all'||(readFilter==='unread'?st==='unread':st==='read'))&&
-   [chapterName(c),c.number,c.branch,c.scanlator].join(' ').normalize('NFKC').toLocaleLowerCase('vi').includes(term);
- });if(p.chaptersReverse)found.reverse();
- const authors=[...new Set(m.authors?.map(a=>a.trim()).filter(a=>a&&!/^đang cập nhật$/i.test(a)))];
+ const found=useMemo(()=>{
+  const list=sorted.filter(({c})=>{
+   const st=statuses.get(c.id);
+   return (branch===null||(c.branch??'')===branch)&&(!onlyBookmarked||p.bookmarkedChapters.has(c.id))&&
+    (readFilter==='all'||(readFilter==='unread'?st==='unread':st==='read'))&&
+    (!term||[chapterName(c),c.number,c.branch,c.scanlator].join(' ').normalize('NFKC').toLocaleLowerCase('vi').includes(term));
+  });
+  if(p.chaptersReverse)list.reverse();
+  return list;
+ },[sorted,statuses,branch,onlyBookmarked,p.bookmarkedChapters,readFilter,term,p.chaptersReverse]);
+ const listKey=`${session.viewId}:${d?.mangaHandle??''}:${branch??''}:${readFilter}:${onlyBookmarked?1:0}:${p.chaptersReverse?1:0}:${term}:${found.length}`;
+ const anchorIdx=useMemo(()=>match?found.findIndex(({c})=>c.id===match.c.id):-1,[found,match]);
+ const [chapterWindow,setChapterWindow]=useState<{key:string;start:number;end:number}>(()=>({key:listKey,...computeChapterRange(found.length,anchorIdx)}));
+ const activeRange=chapterWindow.key===listKey?chapterWindow:{key:listKey,...computeChapterRange(found.length,anchorIdx)};
+ useEffect(()=>{
+  setChapterWindow(prev=>prev.key===listKey?prev:{key:listKey,...computeChapterRange(found.length,anchorIdx)});
+ },[listKey,found.length,anchorIdx]);
+ const chaptersBodyRef=useRef<HTMLDivElement>(null),topSentinelRef=useRef<HTMLDivElement>(null),bottomSentinelRef=useRef<HTMLDivElement>(null),currentRowRef=useRef<HTMLButtonElement|null>(null),prependAdjustRef=useRef<{prevHeight:number;prevTop:number}|null>(null),centeredKeyRef=useRef('');
+ useLayoutEffect(()=>{
+  const body=chaptersBodyRef.current,adj=prependAdjustRef.current;
+  if(body&&adj){
+   body.scrollTop=adj.prevTop+(body.scrollHeight-adj.prevHeight);
+   prependAdjustRef.current=null;
+  }
+ });
+ useLayoutEffect(()=>{
+  if(!d||activeRange.start<=0||anchorIdx<0||centeredKeyRef.current===listKey)return;
+  const body=chaptersBodyRef.current,row=currentRowRef.current;
+  if(!body||!row)return;
+  centeredKeyRef.current=listKey;
+  body.scrollTop=Math.max(0,row.offsetTop-body.clientHeight/2+row.offsetHeight/2);
+ },[d,listKey,activeRange.start,anchorIdx]);
+ useEffect(()=>{
+  if(!p.active||!d||activeRange.start<=0)return;
+  const body=chaptersBodyRef.current,node=topSentinelRef.current;
+  if(!body||!node||typeof IntersectionObserver==='undefined')return;
+  const io=new IntersectionObserver(entries=>{
+   if(entries.some(e=>e.isIntersecting)){
+    prependAdjustRef.current={prevHeight:body.scrollHeight,prevTop:body.scrollTop};
+    setChapterWindow(prev=>{
+     const base=prev.key===listKey?prev:{key:listKey,...computeChapterRange(found.length,anchorIdx)};
+     return base.start<=0?base:{...base,start:Math.max(0,base.start-CHAPTER_WINDOW_STEP)};
+    });
+   }
+  },{root:body,rootMargin:'320px 0px'});
+  io.observe(node);
+  return()=>io.disconnect();
+ },[p.active,d,listKey,activeRange.start,found.length,anchorIdx]);
+ useEffect(()=>{
+  if(!p.active||!d||activeRange.end>=found.length)return;
+  const body=chaptersBodyRef.current,node=bottomSentinelRef.current;
+  if(!body||!node||typeof IntersectionObserver==='undefined')return;
+  const io=new IntersectionObserver(entries=>{
+   if(entries.some(e=>e.isIntersecting)){
+    setChapterWindow(prev=>{
+     const base=prev.key===listKey?prev:{key:listKey,...computeChapterRange(found.length,anchorIdx)};
+     return base.end>=found.length?base:{...base,end:Math.min(found.length,base.end+CHAPTER_WINDOW_STEP)};
+    });
+   }
+  },{root:body,rootMargin:'500px 0px'});
+  io.observe(node);
+  return()=>io.disconnect();
+ },[p.active,d,listKey,activeRange.end,found.length,anchorIdx]);
+ const visibleFound=useMemo(()=>found.slice(activeRange.start,activeRange.end),[found,activeRange.start,activeRange.end]);
+ const authors=useMemo(()=>[...new Set(m.authors?.map(a=>a.trim()).filter(a=>a&&!/^đang cập nhật$/i.test(a)))],[m.authors]);
  const run=async(fn:()=>Promise<void>)=>{S(true);F('');N('');try{await fn();}catch(e){F(String(e));}finally{S(false);}};
  const removeFavourite=()=>void run(async()=>{await p.onSetCategories([]);M(false);N('Đã xóa khỏi danh sách yêu thích.');});
  const back=`Quay lại ${p.previousTitle??tabs[session.originTab]}`;
@@ -235,7 +339,7 @@ export function MangaDetailView(p:Props){
  };
  const openEdit=()=>{
   setDetailMenuOpen(false);
-  setEditTitle(override?.title??raw.title);
+  setEditTitle(override?.title??session.seed.title);
   setEditCover(override?.coverUrl??'');
   setEditRating(override?.contentRating??'');
   setEditOpen(true);
@@ -298,7 +402,7 @@ export function MangaDetailView(p:Props){
  {error&&<p role="alert" className="error">{error}</p>}
  {note&&<p role="status" className="muted">{note}</p>}
  <div className="detail-hero">
-  <CoverImage manga={m} preferLarge onLoaded={setBackdrop} badge={p.showNsfwBadge!==false&&['ADULT','PORNOGRAPHIC'].includes(m.contentRating??'')?'18+':undefined}/>
+  <CoverImage manga={m} preferLarge onLoaded={handleCoverLoaded} badge={p.showNsfwBadge!==false&&['ADULT','PORNOGRAPHIC'].includes(m.contentRating??'')?'18+':undefined}/>
   <div>
    <h1>{m.title}</h1>
    {!!m.altTitles?.length&&<p className="muted alt-title">{m.altTitles.join(' · ')}</p>}
@@ -313,7 +417,7 @@ export function MangaDetailView(p:Props){
   <form className="settings-fields" onSubmit={e=>{
    e.preventDefault();
    void run(async()=>{
-    const nextTitle=editTitle.trim()&&editTitle.trim()!==raw.title?editTitle.trim():null;
+    const nextTitle=editTitle.trim()&&editTitle.trim()!==session.seed.title?editTitle.trim():null;
     await p.onSaveOverride(nextTitle,editCover.trim()||null,editRating||null);
     setEditOpen(false);
     N('Đã lưu chỉnh sửa cục bộ.');
@@ -404,9 +508,49 @@ export function MangaDetailView(p:Props){
  </header>
  <div id={sheetId} className="detail-chapter-content" inert={portrait&&!modal?true:undefined} aria-hidden={portrait&&!modal?'true':undefined} data-collapsed={portrait&&!modal?'true':undefined}>
  {(menu||search)&&<div className="chapter-fields">{search&&<input autoFocus aria-label="Tìm chương" placeholder="Tên hoặc số chương" value={query} onChange={e=>Q(e.target.value)}/>}{menu&&<>{branches.length>1&&<select aria-label="Nhánh" value={branch===null?'all':`branch:${branch}`} onChange={e=>B(e.target.value==='all'?null:e.target.value.slice(7))}><option value="all">Mọi nhánh</option>{branches.map(b=><option key={b} value={`branch:${b}`}>{b||'Nhánh mặc định'}</option>)}</select>}<select aria-label="Trạng thái đọc" value={readFilter} onChange={e=>setReadFilter(e.target.value)}><option value="all">Mọi trạng thái</option><option value="unread">Chưa đọc</option><option value="read">Đã đọc</option></select><button onClick={p.onToggleReverse}>{p.chaptersReverse?'Cũ trước':'Mới trước'}</button></>}</div>}
- <div className="chapters-body" tabIndex={0}><h2>Các chương{d?` (${found.length===all.length?all.length:`${found.length} / ${all.length}`})`:''}</h2>
+ <div ref={chaptersBodyRef} className="chapters-body" tabIndex={0}><h2>Các chương{d?` (${found.length===all.length?all.length:`${found.length} / ${all.length}`})`:''}</h2>
  {session.loading&&<div role="status" className="chapter-loading"><span>Đang tải chương…</span>{[0,1,2,3].map(i=><div key={i} aria-hidden="true" className="chapter-skeleton"/>)}</div>}
  {session.error&&<div className="error" role="alert">{session.error} <div className="toolbar"><button onClick={p.onRetry}>Thử lại</button>{isVerificationError(session.error)&&<VerifyHandoffButton url={m.publicUrl||session.seed.publicUrl} source={m.source}/> }<button onClick={()=>triggerDiscovery('replace')}>Thay thế nguồn</button></div></div>}
- {d&&<><div className={grid?'chapter-grid':'chapter-list'}>{found.map(({c})=>{const st=statuses.get(c.id);return <button data-read-status={st} className="chapter-row" key={c.chapterHandle} aria-current={c.id===match?.c.id?'true':undefined} onClick={()=>open(c)}><span className="chapter-copy"><span>{chapterName(c)}</span><span className="chapter-sub">{[c.number!=null?`#${c.number}`:null,c.uploadDate&&c.uploadDate<=8.64e15?date.format(c.uploadDate):null,c.branch,c.scanlator!==c.branch?c.scanlator:null].filter(Boolean).join(' · ')}</span></span><span className="chapter-badges">{p.bookmarkedChapters.has(c.id)&&<Bookmark aria-label="Có dấu trang"/>}{st==='read'&&<Check className="chapter-read-icon" aria-label="Đã đọc"/>}{st==='current'&&<Play className="chapter-read-icon" aria-label="Đang đọc"/>}</span></button>;})}</div>{!found.length&&<p className="chapter-empty">{onlyBookmarked?'Chưa có chương được đánh dấu.':'Không có chương phù hợp.'}</p>}</>}
+ {d&&<>{activeRange.start>0&&<div ref={topSentinelRef} className="chapter-window-sentinel" aria-hidden="true"/>}<div className={grid?'chapter-grid':'chapter-list'}>{visibleFound.map(({c})=>{const isCur=c.id===match?.c.id;return <ChapterRow key={c.chapterHandle} chapter={c} status={statuses.get(c.id)} isCurrent={isCur} isBookmarked={p.bookmarkedChapters.has(c.id)} onOpen={handleOpenChapter} rowRef={isCur?currentRowRef:undefined}/>;})}</div>{activeRange.end<found.length&&<div ref={bottomSentinelRef} className="chapter-window-sentinel" aria-hidden="true"/>}{!found.length&&<p className="chapter-empty">{onlyBookmarked?'Chưa có chương được đánh dấu.':'Không có chương phù hợp.'}</p>}</>}
  </div></div></section></article>;
-}
+},(prev,next)=>{
+ if(!prev.active&&!next.active&&prev.session===next.session)return true;
+ return (
+  prev.active===next.active
+  &&prev.session===next.session
+  &&prev.override===next.override
+  &&prev.readChapterIds===next.readChapterIds
+  &&prev.bookmarkedChapters===next.bookmarkedChapters
+  &&prev.favouriteCategoryIds===next.favouriteCategoryIds
+  &&prev.categories===next.categories
+  &&prev.historyResume===next.historyResume
+  &&prev.historyPercent===next.historyPercent
+  &&prev.chaptersReverse===next.chaptersReverse
+  &&prev.bookmarkUsed===next.bookmarkUsed
+  &&prev.sourceTitle===next.sourceTitle
+  &&prev.sourceTitles===next.sourceTitles
+  &&prev.sources===next.sources
+  &&prev.locale===next.locale
+  &&prev.previousTitle===next.previousTitle
+  &&prev.dismissedKeys===next.dismissedKeys
+  &&prev.chapterCounts===next.chapterCounts
+  &&prev.showNsfwBadge===next.showNsfwBadge
+  &&prev.showChaptersBadge===next.showChaptersBadge
+  &&prev.onSaveOverride===next.onSaveOverride
+  &&prev.onReplaceSource===next.onReplaceSource
+  &&prev.onNotInterested===next.onNotInterested
+  &&prev.onOpenSource===next.onOpenSource
+  &&prev.onOpenTag===next.onOpenTag
+  &&prev.onOpenAuthor===next.onOpenAuthor
+  &&prev.onOpenCandidate===next.onOpenCandidate
+  &&prev.onFindSimilar===next.onFindSimilar
+  &&prev.onToggleReverse===next.onToggleReverse
+  &&prev.onBack===next.onBack
+  &&prev.onRetry===next.onRetry
+  &&prev.onRefresh===next.onRefresh
+  &&prev.onSetCategories===next.onSetCategories
+  &&prev.onCreateCategory===next.onCreateCategory
+  &&prev.onRemoveHistory===next.onRemoveHistory
+  &&prev.onOpenReader===next.onOpenReader
+ );
+});

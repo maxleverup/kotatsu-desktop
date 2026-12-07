@@ -1,5 +1,5 @@
 // src/components/DiscoveryShelf.tsx — React / WebView2 / Windows
-import {useEffect,useMemo,useRef,useState} from 'react';
+import {memo,useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {ArrowLeftRight,Search,X} from 'lucide-react';
 import {api} from '../api';
 import type {AlternativeSortOrder,Alternatives,Related,MangaSeed} from '../types';
@@ -31,7 +31,7 @@ type Props={
 };
 type Result = {kind:'alternatives'|'replace';data:Alternatives}|{kind:'related';data:Related};
 
-function RelatedCard({m,chapterCounts,showChaptersBadge=true,onOpen}:{m:MangaSeed;chapterCounts?:ChapterCounts;showChaptersBadge?:boolean;onOpen:(m:MangaSeed)=>void}){
+const RelatedCard=memo(function RelatedCard({m,chapterCounts,showChaptersBadge=true,onOpen}:{m:MangaSeed;chapterCounts?:ChapterCounts;showChaptersBadge?:boolean;onOpen:(m:MangaSeed)=>void}){
   const count=chapterCounts?knownCount(m,chapterCounts):m.chaptersCount;
   return <button type="button" className="detail-related-card" onClick={()=>onOpen(m)} title={`${m.title} (${m.source})`}>
     <div className="poster-wrap">
@@ -40,9 +40,9 @@ function RelatedCard({m,chapterCounts,showChaptersBadge=true,onOpen}:{m:MangaSee
     </div>
     <strong className="detail-related-title">{m.title}</strong>
   </button>;
-}
+});
 
-export function DiscoveryShelf({active=true,manga,sourceTitle,sourceTitles,handle,detailLoaded,chapterCounts,referenceChapters,locale,sources,dismissedKeys,showChaptersBadge=true,triggerRequest,onOpen,onReplace}:Props){
+export const DiscoveryShelf=memo(function DiscoveryShelf({active=true,manga,sourceTitle,sourceTitles,handle,detailLoaded,chapterCounts,referenceChapters,locale,sources,dismissedKeys,showChaptersBadge=true,triggerRequest,onOpen,onReplace}:Props){
   const {t:tr}=useI18n();
   const [mode,M]=useState<DiscoveryKind>(),[title,Q]=useState(manga.title.slice(0,250)),[result,R]=useState<Result>(),[error,E]=useState(''),[busy,B]=useState(false),[replacing,setReplacing]=useState<string>('');
   const [confirmCandidate,setConfirmCandidate]=useState<MangaSeed>();
@@ -62,7 +62,7 @@ export function DiscoveryShelf({active=true,manga,sourceTitle,sourceTitles,handl
     return()=>window.removeEventListener('keydown',onKey,true);
   },[active,confirmCandidate,replacing]);
 
-  const fetchRelated=()=>api.related({
+  const fetchRelated=useCallback(()=>api.related({
     mangaHandle:handle,
     source:manga.source,
     url:manga.url||undefined,
@@ -74,22 +74,30 @@ export function DiscoveryShelf({active=true,manga,sourceTitle,sourceTitles,handl
     locale,
     sources:sources.slice(0,45),
     excludeKeys:[...(dismissedKeys??[])].slice(0,120),
-  });
+  }),[handle,manga.source,manga.url,manga.title,manga.altTitles,manga.authors,manga.tags,manga.contentRating,locale,sources,dismissedKeys]);
+  const fetchRelatedRef=useRef(fetchRelated);fetchRelatedRef.current=fetchRelated;
 
   useEffect(()=>{
-    if(!detailLoaded||!handle)return;
+    if(!active||!detailLoaded||!handle)return;
     const key=`${manga.source}:${manga.id}:${handle}`;
     if(inlineKey.current===key)return;
-    inlineKey.current=key;
-    let alive=true;
-    setInlineLoading(true);
-    void fetchRelated().then(data=>{
-      if(alive)setInlineRelated(data);
-    },()=>{/* Keep inline shelf quiet on protected/offline sources, matching Android. */}).finally(()=>{
-      if(alive)setInlineLoading(false);
+    let alive=true,rafId=0,timerId:number|undefined;
+    const start=()=>{
+      if(!alive||inlineKey.current===key)return;
+      inlineKey.current=key;
+      setInlineLoading(true);
+      void fetchRelatedRef.current().then(data=>{
+        if(alive)setInlineRelated(data);
+      },()=>{/* Keep inline shelf quiet on protected/offline sources, matching Android. */}).finally(()=>{
+        if(alive)setInlineLoading(false);
+      });
+    };
+    rafId=requestAnimationFrame(()=>{
+      if(!alive)return;
+      timerId=window.setTimeout(start,120);
     });
-    return()=>{alive=false;};
-  },[detailLoaded,handle,manga.source,manga.id]);
+    return()=>{alive=false;if(rafId)cancelAnimationFrame(rafId);if(timerId!==undefined)window.clearTimeout(timerId);};
+  },[active,detailLoaded,handle,manga.source,manga.id]);
 
   const run=async(kind:DiscoveryKind)=>{
     if(kind!=='related'&&!title.trim())return;
@@ -122,7 +130,7 @@ export function DiscoveryShelf({active=true,manga,sourceTitle,sourceTitles,handl
   useEffect(()=>{if(triggerRequest?.seq)void run(triggerRequest.kind);},[triggerRequest?.seq]);
 
   const close=()=>{request.current++;setConfirmCandidate(undefined);M(undefined);B(false);R(undefined);E('');};
-  const inlineItems=(inlineRelated?.items??[]).filter(m=>!dismissedKeys?.has(`${m.source}:${m.id}`));
+  const inlineItems=useMemo(()=>(inlineRelated?.items??[]).filter(m=>!dismissedKeys?.has(`${m.source}:${m.id}`)),[inlineRelated,dismissedKeys]);
   const visibleItems=useMemo(()=>{
     if(!result)return [];
     if(result.kind==='related')return result.data.items.filter(m=>!dismissedKeys?.has(`${m.source}:${m.id}`));
@@ -207,4 +215,4 @@ export function DiscoveryShelf({active=true,manga,sourceTitle,sourceTitles,handl
       </div>}
     </section>}
   </>;
-}
+});

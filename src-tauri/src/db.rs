@@ -22,7 +22,7 @@ fn open(path:&Path)->Result<Connection,String>{
  };
  if needs_init {
   let schema_error = |_| "Không tạo được thư viện cục bộ";
-  let _=db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY;");
+  let _=db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-16384; PRAGMA mmap_size=67108864;");
   let tx=db.unchecked_transaction().map_err(schema_error)?;
   tx.execute_batch("CREATE TABLE IF NOT EXISTS backup_sections(name TEXT PRIMARY KEY, data BLOB NOT NULL); CREATE TABLE IF NOT EXISTS source_domains(source TEXT PRIMARY KEY, domain TEXT NOT NULL, updated_at INTEGER NOT NULL, suffix TEXT NOT NULL DEFAULT ''); CREATE TABLE IF NOT EXISTS manga_overrides(manga_key TEXT PRIMARY KEY, source TEXT NOT NULL, manga_id TEXT NOT NULL, title TEXT, cover_url TEXT, content_rating TEXT, updated_at INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS dismissed_manga(manga_key TEXT PRIMARY KEY, source TEXT NOT NULL, manga_id TEXT NOT NULL, title TEXT NOT NULL, created_at INTEGER NOT NULL)").map_err(schema_error)?;
   let has_suffix: bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('source_domains') WHERE name='suffix')",[],|r|r.get(0)).map_err(schema_error)?;
@@ -30,7 +30,7 @@ fn open(path:&Path)->Result<Connection,String>{
   tx.commit().map_err(schema_error)?;
   initialized_dbs().lock().unwrap_or_else(|e|e.into_inner()).insert(canonical);
  } else {
-  let _=db.execute_batch("PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY;");
+  let _=db.execute_batch("PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-16384; PRAGMA mmap_size=67108864;");
  }
  Ok(db)
 }
@@ -137,10 +137,20 @@ fn stringify_ids(value:&mut Value) { match value { Value::Object(map)=>for (key,
 pub fn backup_view(app:AppHandle,section:String)->Result<Value,String>{
  backup_view_from_db(&database_path(&app)?,&section)
 }
+fn decode_backup_section_bytes(bytes: Option<&[u8]>) -> Result<Value, String> {
+    match bytes {
+        Some(raw) => {
+            let mut value = serde_json::from_slice(raw).map_err(|_| "Không đọc được dữ liệu đã nhập")?;
+            stringify_ids(&mut value);
+            Ok(value)
+        }
+        None => Ok(json!([])),
+    }
+}
 fn backup_section_from_conn(db:&Connection,section:&str)->Result<Value,String>{
  if !matches!(section,"history"|"favourites"|"categories"|"bookmarks"|"sources"|"statistics"){return Err("Mục không hiển thị được".into());}
  match db.query_row("SELECT data FROM backup_sections WHERE name=?1",[section],|r|r.get::<_,Vec<u8>>(0)) {
-  Ok(bytes)=>{let mut value=serde_json::from_slice(&bytes).map_err(|_|"Không đọc được dữ liệu đã nhập")?;stringify_ids(&mut value);Ok(value)},
+  Ok(bytes)=>decode_backup_section_bytes(Some(&bytes)),
   Err(rusqlite::Error::QueryReturnedNoRows)=>Ok(json!([])), Err(_)=>Err("Không đọc được thư viện cục bộ".into()),
  }
 }
@@ -307,8 +317,7 @@ pub fn load_raw_hidden_images(app: &AppHandle) -> Result<Value, String> {
 pub fn list_hidden_images(app: AppHandle) -> Result<Value, String> {
     list_hidden_images_in_db(&database_path(&app)?)
 }
-fn list_hidden_images_from_conn(db: &Connection) -> Result<Value, String> {
-    let mut rows = load_rows(db, "hidden_images")?;
+fn format_hidden_images_rows(mut rows: Vec<Value>) -> Value {
     for row in &mut rows {
         if let Some(fields) = row.as_object_mut() {
             let has_keypoints = fields.remove("keypoints").is_some_and(|value| !value.is_null());
@@ -319,7 +328,10 @@ fn list_hidden_images_from_conn(db: &Connection) -> Result<Value, String> {
         }
         stringify_ids(row);
     }
-    Ok(Value::Array(rows))
+    Value::Array(rows)
+}
+fn list_hidden_images_from_conn(db: &Connection) -> Result<Value, String> {
+    Ok(format_hidden_images_rows(load_rows(db, "hidden_images")?))
 }
 fn list_hidden_images_in_db(path: &Path) -> Result<Value, String> {
     list_hidden_images_from_conn(&open(path)?)
@@ -327,17 +339,37 @@ fn list_hidden_images_in_db(path: &Path) -> Result<Value, String> {
 
 fn library_snapshot_in_db(path: &Path) -> Result<Value, String> {
     let db = open(path)?;
+    let mut sections: std::collections::HashMap<String, Vec<u8>> = std::collections::HashMap::with_capacity(8);
+    {
+        let mut stmt = db.prepare(
+            "SELECT name, data FROM backup_sections WHERE name IN ('history','favourites','bookmarks','categories','sources','hidden_images','settings')"
+        ).map_err(|_| "Không đọc được thư viện cục bộ".to_string())?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)))
+            .map_err(|_| "Không đọc được thư viện cục bộ".to_string())?;
+        for row in rows {
+            let (name, data) = row.map_err(|_| "Không đọc được thư viện cục bộ".to_string())?;
+            sections.insert(name, data);
+        }
+    }
+    let hidden_rows: Vec<Value> = match sections.get("hidden_images") {
+        Some(raw) => serde_json::from_slice(raw).map_err(|_| "Dữ liệu cục bộ không hợp lệ".to_string())?,
+        None => Vec::new(),
+    };
+    let settings_val: Value = match sections.get("settings") {
+        Some(raw) => serde_json::from_slice(raw).map_err(|_| "Không đọc được cấu hình".to_string())?,
+        None => json!([{}]),
+    };
     Ok(json!({
-        "history": backup_section_from_conn(&db, "history")?,
-        "favourites": backup_section_from_conn(&db, "favourites")?,
-        "bookmarks": backup_section_from_conn(&db, "bookmarks")?,
-        "categories": backup_section_from_conn(&db, "categories")?,
-        "sources": backup_section_from_conn(&db, "sources")?,
-        "hidden": list_hidden_images_from_conn(&db)?,
+        "history": decode_backup_section_bytes(sections.get("history").map(Vec::as_slice))?,
+        "favourites": decode_backup_section_bytes(sections.get("favourites").map(Vec::as_slice))?,
+        "bookmarks": decode_backup_section_bytes(sections.get("bookmarks").map(Vec::as_slice))?,
+        "categories": decode_backup_section_bytes(sections.get("categories").map(Vec::as_slice))?,
+        "sources": decode_backup_section_bytes(sections.get("sources").map(Vec::as_slice))?,
+        "hidden": format_hidden_images_rows(hidden_rows),
         "overrides": read_overrides(&db)?,
         "dismissed": read_dismissed(&db)?,
         "sourceDomains": read_source_domains(&db)?,
-        "settings": Value::Object(settings_object(&read_settings(&db)?)?.clone()),
+        "settings": Value::Object(settings_object(&settings_val)?.clone()),
     }))
 }
 

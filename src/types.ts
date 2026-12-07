@@ -32,7 +32,30 @@ export type ReaderSettings = {
   app_language:import('./i18nData').AppLanguage; onboarding_completed:boolean; reader_guide_seen:boolean;
   source_languages:string[]; hide_unreachable_sources:boolean; hide_broken_sources:boolean; explore_global_default:boolean; track_history:boolean;
   lan_sync_enabled:boolean;
+  auto_check_updates:boolean;
+  skipped_update_version:string;
   reader_shortcuts:import('./shortcuts').ReaderShortcuts;
+};
+export type AppUpdateInfo = {
+  currentVersion: string;
+  latestVersion: string;
+  tagName: string;
+  releaseName: string;
+  changelog: string;
+  publishedAt: string | null;
+  releaseUrl: string;
+  hasUpdate: boolean;
+  isPortable: boolean;
+  assetName: string | null;
+  downloadUrl: string | null;
+  assetSize: number | null;
+  expectedSha256: string | null;
+};
+export type AppUpdateProgress = {
+  downloaded: number;
+  total: number | null;
+  percent: number | null;
+  status: 'downloading' | 'verifying' | 'launching';
 };
 export type SourceProbeItem = import('./sourceHealth').SourceHealthUpdate;
 export type SourceProbeResult = {results:SourceProbeItem[]};

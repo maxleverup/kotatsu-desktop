@@ -5,7 +5,7 @@ import {initialNavigation,navigation} from '../navigation.ts';
 import {dispatchBackNavigation,isEditableContextTarget,registerBackHandler} from '../backNavigation.ts';
 import {planMangaMigration} from '../migrateManga.ts';
 import {EraseGestureDetector,sourceYToVisibleY,visibleYToSourceY} from '../eraseGesture.ts';
-import {CoverCache,appendUniqueById,applyMangaOverride,calcMangaProgress,cleanDescription,computeInfinitePrefetchTarget,createLimiter,dedupeTags,formatReadingTime,groupHistoryByDate,loadCoverWithFallback,normalizeDomainInput,normalizeGridColumns,normalizeSuffixInput,splitDomainAndSuffix,scoreTitleMatch,sortAlternativesClient} from '../utils.ts';
+import {CoverCache,PagesCache,PrewarmedPageCache,appendUniqueById,applyMangaOverride,calcMangaProgress,cleanDescription,computeInfinitePrefetchTarget,createLimiter,dedupeTags,formatReadingTime,groupHistoryByDate,loadCoverWithFallback,normalizeDomainInput,normalizeGridColumns,normalizeSuffixInput,splitDomainAndSuffix,scoreTitleMatch,sortAlternativesClient} from '../utils.ts';
 
 test('formats reading time like Android Kotatsu and applies local manga overrides',()=>{
  assert.equal(formatReadingTime(0),'');
@@ -464,4 +464,73 @@ test('planMangaMigration maps reading progress, bookmarks and read chapters acro
   assert.equal(brokenOld.dbMigration.scroll,110);
 
   assert.throws(()=>planMangaMigration({oldChapters,newChapters:[]}));
+});
+
+test('PagesCache caches non-empty responses for TTL, coalesces in-flight calls and exposes peek',async()=>{
+  let calls=0;
+  const gate=Promise.withResolvers<{id:string;pageHandle:string}[]>();
+  const cache=new PagesCache<{id:string;pageHandle:string}>({ttlMs:60_000,maxEntries:2});
+  assert.equal(cache.peek('ch-1'),undefined);
+  const loader=()=>{calls++;return gate.promise;};
+  const p1=cache.getOrLoad('ch-1',loader);
+  const p2=cache.getOrLoad('ch-1',loader);
+  assert.equal(calls,1);
+  gate.resolve([{id:'1',pageHandle:'p1'}]);
+  const [r1,r2]=await Promise.all([p1,p2]);
+  assert.deepEqual(r1,[{id:'1',pageHandle:'p1'}]);
+  assert.equal(r2,r1);
+  assert.deepEqual(cache.peek('ch-1'),r1);
+  const r3=await cache.getOrLoad('ch-1',loader);
+  assert.equal(r3,r1);
+  assert.equal(calls,1);
+  assert.equal(cache.peek('ch-1',Date.now()+120_000),undefined);
+});
+
+import type {AppUpdateInfo,AppUpdateProgress,ReaderSettings} from '../types.ts';
+test('PrewarmedPageCache transfers ownership on take and revokes blob URLs on LRU/TTL eviction',()=>{
+  const revoked:string[]=[];
+  const cache=new PrewarmedPageCache<{dataUrl?:string;isBlobUrl?:boolean}>({
+    maxEntries:2,
+    maxBytes:100,
+    ttlMs:1000,
+    revoke:p=>{if(p.isBlobUrl&&p.dataUrl)revoked.push(p.dataUrl);},
+  });
+  const imgA={src:'blob:p1'};
+  cache.set('a',{dataUrl:'blob:p1',isBlobUrl:true},40,imgA,100);
+  cache.set('b',{dataUrl:'blob:p2',isBlobUrl:true},40,undefined,100);
+  cache.set('c',{dataUrl:'blob:p3',isBlobUrl:true},40,undefined,100); // evicts 'a'
+  assert.deepEqual(revoked,['blob:p1']);
+  assert.equal(imgA.src,'');
+  const taken=cache.take('b',200);
+  assert.equal(taken?.dataUrl,'blob:p2');
+  assert.deepEqual(revoked,['blob:p1']); // ownership transferred, not revoked
+  assert.equal(cache.take('b',200),undefined);
+  assert.equal(cache.take('c',1500),undefined); // expired at 1500 (> 1100)
+  assert.deepEqual(revoked,['blob:p1','blob:p3']);
+});
+
+test('updater contract types include AppUpdateInfo, AppUpdateProgress and ReaderSettings update fields',()=>{
+  const info:AppUpdateInfo={
+    currentVersion:'0.63.0',
+    latestVersion:'0.64.0',
+    tagName:'v0.64.0',
+    releaseName:'Kotatsu Desktop v0.64.0',
+    changelog:'## Changes\n- Added feature',
+    publishedAt:'2026-12-07T15:00:00Z',
+    releaseUrl:'https://github.com/maxleverup/kotatsu-desktop/releases/tag/v0.64.0',
+    hasUpdate:true,
+    isPortable:false,
+    assetName:'KotatsuDesktop-Setup-v64.exe',
+    downloadUrl:'https://github.com/maxleverup/kotatsu-desktop/releases/download/v0.64.0/KotatsuDesktop-Setup-v64.exe',
+    assetSize:80_000_000,
+    expectedSha256:'0'.repeat(64),
+  };
+  const progress:AppUpdateProgress={downloaded:50,total:100,percent:50,status:'downloading'};
+  const updateFields:Pick<ReaderSettings,'auto_check_updates'|'skipped_update_version'>={
+    auto_check_updates:true,
+    skipped_update_version:'',
+  };
+  assert.equal(info.hasUpdate,true);
+  assert.equal(progress.status,'downloading');
+  assert.equal(updateFields.auto_check_updates,true);
 });

@@ -4,14 +4,14 @@ import {listen} from '@tauri-apps/api/event';
 import {SegmentedControl,ToggleSwitch} from './FormControls';
 import {LiveSearchSuggestions} from './LiveSearchSuggestions';
 import {SourceFavicon} from './SourceFavicon';
-import {useEffect,useMemo,useRef,useState} from 'react';
+import {memo,useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {open,save} from '@tauri-apps/plugin-dialog';
 import {api,type Category,type DiscoverLibraryRow,type DismissedManga,type FilterOptions,type HiddenImage,type ListFilter,type MangaOverride,type Preview,type Source,type SourceDomainInfo,type SourceDomainOverride} from '../api';
 import {DiscoverView} from './DiscoverView';
-import {tabs,type MangaSeed,type NavTab,type ReaderSettings,type Resume} from '../types';
+import {tabs,type AppUpdateInfo,type MangaSeed,type NavTab,type ReaderSettings,type Resume} from '../types';
 import {appendUniqueById,applyMangaOverride,computeInfinitePrefetchTarget,createLimiter,groupHistoryByDate,normalizeDomainInput,normalizeSuffixInput,splitDomainAndSuffix,scoreTitleMatch} from '../utils';
 import {MangaGrid,type Card} from './MangaGrid';
-import {ArrowLeft,Search,Square,Check,Minus,X,Shuffle,Sun,Moon,MoreVertical,Pin,SlidersHorizontal,Globe,Plus,Palette,Languages,BookOpen,Keyboard,DatabaseBackup,Bookmark,ChartColumn,Heart,HeartOff,Pencil,Trash2,LayoutGrid,List,RefreshCw,Wifi} from 'lucide-react';
+import {ArrowLeft,Search,Square,Check,Minus,X,Shuffle,Sun,Moon,MoreVertical,Pin,SlidersHorizontal,Globe,Plus,Palette,Languages,BookOpen,Keyboard,DatabaseBackup,Bookmark,ChartColumn,Heart,HeartOff,Pencil,Trash2,LayoutGrid,List,RefreshCw,Wifi,Download} from 'lucide-react';
 import {filterSourcesByHealth,type SourceHealthMap,type SourceHealthUpdate} from '../sourceHealth';
 import type {ExploreIntent,GlobalSearchResult,TagItem} from '../types';
 import {ReaderPreferences} from './SettingsView';
@@ -32,10 +32,24 @@ export type SourceState={source:string;enabled:boolean;pinned:boolean};
 export type Local={history:History[];favourites:Favourite[];bookmarks:Bookmarks[];categories:Category[];sources:SourceState[];hidden:HiddenImage[]};
 export const seed=(m:Saved):MangaSeed=>({...m,publicUrl:m.public_url??'',coverUrl:m.cover_url,largeCoverUrl:m.large_cover_url,contentRating:m.content_rating,tags:m.tags});
 const match=(s:string,q:string)=>s.toLocaleLowerCase().includes(q.trim().toLocaleLowerCase());
-type Props={mangaOverrides:Record<string,MangaOverride>;sourceDomains:Record<string,SourceDomainOverride>;onSourceDomainsChange:(domains:Record<string,SourceDomainOverride>)=>void;chapterCounts:ChapterCounts;rememberCounts:(patch:ChapterCounts)=>void;sourceHealth:SourceHealthMap;onHealthUpdate:(updates:ReadonlyArray<SourceHealthUpdate>,checkedAt?:number)=>void;onClearHealth:()=>void;exploreIntent?:ExploreIntent;dismissed?:DismissedManga[];dismissedKeys?:Set<string>;enabledSources?:string[];onDismissManga?:(m:MangaSeed)=>Promise<void>;onClearDismissed?:()=>Promise<void>;onOpenSourcesTab?:()=>void;onOpenOnboarding?:()=>void;visible:boolean;tab:NavTab;local:Local;sources:Source[];openSource:(s:string)=>void;onOpenTag:(source:string,tag:TagItem)=>void;onCloseSource:()=>void;onGlobalSearch:(query:string)=>void;onOpenAdvancedSearch?:()=>void;settings:ReaderSettings;update:(p:Partial<ReaderSettings>)=>void;openDetail:(m:MangaSeed,r?:Resume)=>void;reload:()=>Promise<void>;reloadSettings:()=>Promise<void>};
-const settingsGroups=[['appearance','settings.appearance',Palette],['language','settings.language',Languages],['reader','settings.reader',BookOpen],['shortcuts','settings.shortcuts',Keyboard],['sync','settings.sync',Wifi],['backup','settings.backup',DatabaseBackup]] as const;
+type Props={mangaOverrides:Record<string,MangaOverride>;sourceDomains:Record<string,SourceDomainOverride>;onSourceDomainsChange:(domains:Record<string,SourceDomainOverride>)=>void;chapterCounts:ChapterCounts;rememberCounts:(patch:ChapterCounts)=>void;sourceHealth:SourceHealthMap;onHealthUpdate:(updates:ReadonlyArray<SourceHealthUpdate>,checkedAt?:number)=>void;onClearHealth:()=>void;exploreIntent?:ExploreIntent;dismissed?:DismissedManga[];dismissedKeys?:Set<string>;enabledSources?:string[];onDismissManga?:(m:MangaSeed)=>Promise<void>;onClearDismissed?:()=>Promise<void>;onOpenSourcesTab?:()=>void;onOpenOnboarding?:()=>void;visible:boolean;tab:NavTab;local:Local;sources:Source[];openSource:(s:string)=>void;onOpenTag:(source:string,tag:TagItem)=>void;onCloseSource:()=>void;onGlobalSearch:(query:string)=>void;onOpenAdvancedSearch?:()=>void;settings:ReaderSettings;update:(p:Partial<ReaderSettings>)=>void;openDetail:(m:MangaSeed,r?:Resume)=>void;reload:()=>Promise<void>;reloadSettings:()=>Promise<void>;updateInfo?:AppUpdateInfo|null;updateChecking?:boolean;updateError?:string;updateCheckedAt?:number|null;onCheckUpdates?:()=>Promise<void>|void;onOpenUpdateModal?:()=>void;onClearSkippedUpdate?:()=>void};
+const settingsGroups=[['appearance','settings.appearance',Palette],['language','settings.language',Languages],['reader','settings.reader',BookOpen],['shortcuts','settings.shortcuts',Keyboard],['sync','settings.sync',Wifi],['backup','settings.backup',DatabaseBackup],['updates','settings.updates',Download]] as const;
 const gridColumnOptions=['2','3','4','5','6'].map(v=>({value:v,label:v}));
-export function LibraryViews(p:Props){
+const EMPTY_STRING_SET:Set<string>=new Set();
+const EMPTY_DISMISSED:DismissedManga[]=[];
+const EMPTY_STRINGS:string[]=[];
+const EMPTY_SEEDS:MangaSeed[]=[];
+const EMPTY_DISCOVER_ROWS:DiscoverLibraryRow[]=[];
+const EMPTY_TOP_TAGS:{key:string;title:string}[]=[];
+const EMPTY_CATEGORIES:Category[]=[];
+const EMPTY_CARDS:Card[]=[];
+const EMPTY_HISTORY_GROUPS:{title:string;cards:Card[]}[]=[];
+const EMPTY_HISTORY_MAP=new Map<string,History>();
+const EMPTY_SOURCE_STATE_MAP=new Map<string,SourceState>();
+const EMPTY_TOP_SOURCES:[string,number][]=[];
+const NOOP=()=>{};
+const ASYNC_NOOP=async()=>{};
+export const LibraryViews=memo(function LibraryViews(p:Props){
  const {t,lang,tabLabel}=useI18n();
  const [query,Q]=useState(''),[category,C]=useState(''),[sort,O]=useState('recent'),[form,Fm]=useState(''),[title,T]=useState(''),[error,E]=useState(''),[note,N]=useState(''),[busy,B]=useState(false),[preview,P]=useState<{path:string;data:Preview}>();
  const [localMinimum,setLocalMinimum]=useState(0),[finished,setFinished]=useState(false),[adultOnly,setAdultOnly]=useState(false),[favStateFilter,setFavStateFilter]=useState<'all'|'inFav'|'notFav'>('all'),[favTagFilter,setFavTagFilter]=useState(''),[catToolsOpen,setCatToolsOpen]=useState(false),[settingsGroup,setSettingsGroup]=useState<(typeof settingsGroups)[number][0]>('appearance');
@@ -52,23 +66,17 @@ export function LibraryViews(p:Props){
   document.addEventListener('keydown',escape);
   return ()=>{document.removeEventListener('pointerdown',outside);document.removeEventListener('keydown',escape);};
  },[menuOpen,p.visible]);
- const counted=(m:Saved)=>applyMangaOverride(withChapterCount(seed(m),p.chapterCounts),p.mangaOverrides);
- const progressByManga=useMemo(()=>new Map(p.local.history.filter(r=>r.manga).map(r=>[countKey({source:r.manga.source,id:r.manga_id}),r])),[p.local.history]);
- const favKeySet=useMemo(()=>new Set(p.local.favourites.filter(r=>r.manga).map(r=>countKey({source:r.manga.source,id:r.manga_id}))),[p.local.favourites]);
- const passes=(m:Saved,includeFavFilter=true)=>{
-  const key=countKey(m),item=counted(m),row=progressByManga.get(key),total=item.chaptersCount??row?.chapters;
-  return (!localMinimum||(total??-1)>=localMinimum)
-   &&(!adultOnly||['ADULT','PORNOGRAPHIC'].includes(item.contentRating??''))
-   &&(!finished||((row?.percent??0)>=0.99))
-   &&(!includeFavFilter||favStateFilter==='all'||(favStateFilter==='inFav'?favKeySet.has(key):!favKeySet.has(key)))
-   &&(!favTagFilter||(item.tags??[]).some(t=>t.title.toLocaleLowerCase('vi')===favTagFilter));
- };
- const run=async(fn:()=>Promise<void>)=>{B(true);E('');N('');try{await fn();}catch(e){E(String(e));}finally{B(false);}};
- const {tab,local,settings}=p;
- const action=(fn:()=>Promise<unknown>)=>void run(async()=>{await fn();await p.reload();});
+ const {tab,local,settings,chapterCounts,mangaOverrides,openDetail,reload}=p;
+ const counted=useCallback((m:Saved)=>applyMangaOverride(withChapterCount(seed(m),chapterCounts),mangaOverrides),[chapterCounts,mangaOverrides]);
+ const progressByManga=useMemo(()=>(tab==='favourites'||tab==='history')?new Map(local.history.filter(r=>r.manga).map(r=>[countKey({source:r.manga.source,id:r.manga_id}),r])):EMPTY_HISTORY_MAP,[tab,local.history]);
+ const favKeySet=useMemo(()=>tab==='history'?new Set(local.favourites.filter(r=>r.manga).map(r=>countKey({source:r.manga.source,id:r.manga_id}))):EMPTY_STRING_SET,[tab,local.favourites]);
+ const run=useCallback(async(fn:()=>Promise<void>)=>{B(true);E('');N('');try{await fn();}catch(e){E(String(e));}finally{B(false);}},[]);
+ const action=useCallback((fn:()=>Promise<unknown>)=>void run(async()=>{await fn();await reload();}),[run,reload]);
  const grid=(cards:Card[])=>cards.length?<MangaGrid cards={cards} mode={settings.view_mode} density={settings.grid_density} columns={settings.grid_columns} showProgressBadge={settings.show_progress_badge} showChaptersBadge={settings.show_chapters_badge} showNsfwBadge={settings.show_nsfw_badge}/>:<p className="muted">Không có truyện phù hợp.</p>;
- const localSuggestItems=useMemo(()=>[...new Map([...local.history.filter(r=>r.manga).map(r=>counted(r.manga)),...local.favourites.filter(r=>r.manga).map(r=>counted(r.manga))].map(m=>[`${m.source}:${m.id}`,m])).values()],[local.history,local.favourites,p.chapterCounts,p.mangaOverrides]);
+ const needsSuggest=tab==='history'||tab==='favourites'||tab==='explore'||tab==='sources';
+ const localSuggestItems=useMemo(()=>needsSuggest?[...new Map([...local.history.filter(r=>r.manga).map(r=>counted(r.manga)),...local.favourites.filter(r=>r.manga).map(r=>counted(r.manga))].map(m=>[`${m.source}:${m.id}`,m])).values()]:EMPTY_SEEDS,[needsSuggest,local.history,local.favourites,counted]);
  const discoverLibraryRows=useMemo<DiscoverLibraryRow[]>(()=>{
+  if(tab!=='explore')return EMPTY_DISCOVER_ROWS;
   const favIds=new Set(local.favourites.filter(f=>f.manga).map(f=>`${f.manga.source}:${f.manga_id}`));
   const seen=new Set<string>();
   const out:DiscoverLibraryRow[]=[];
@@ -87,8 +95,9 @@ export function LibraryViews(p:Props){
    out.push({source:f.manga.source,id:f.manga_id,url:f.manga.url,publicUrl:f.manga.public_url,coverUrl:f.manga.cover_url,title:f.manga.title,tags:(f.manga.tags??[]).map(t=>t.title),isFavourite:true});
   }
   return out.slice(0,400);
- },[local.history,local.favourites]);
+ },[tab,local.history,local.favourites]);
  const favTopTags=useMemo(()=>{
+  if(tab!=='favourites')return EMPTY_TOP_TAGS;
   const counts=new Map<string,{title:string;count:number}>();
   for(const r of local.favourites){
    for(const t of r.manga?.tags??[]){
@@ -99,7 +108,7 @@ export function LibraryViews(p:Props){
    }
   }
   return [...counts.entries()].sort((a,b)=>b[1].count-a[1].count).slice(0,8).map(([key,v])=>({key,title:v.title}));
- },[local.favourites]);
+ },[tab,local.favourites]);
  const submitGlobal=(word:string)=>{
   const clean=word.trim();
   if(!clean)return;
@@ -107,7 +116,7 @@ export function LibraryViews(p:Props){
   setSuggestOpen(false);
   p.onGlobalSearch(clean);
  };
- const searchBar=<div className="search-suggest-wrap"><form className="m3-searchbar" onSubmit={e=>{e.preventDefault();submitGlobal(query);}}>
+ const searchBar=(tab==='history'||tab==='favourites')?<div className="search-suggest-wrap"><form className="m3-searchbar" onSubmit={e=>{e.preventDefault();submitGlobal(query);}}>
   <Search size={17} className="m3-searchbar-lead" aria-hidden="true"/>
   <input type="search" aria-label="Tìm truyện trên mọi nguồn" placeholder={tab==='history'?'Tìm trong lịch sử hoặc nguồn…':'Tìm truyện…'} title="Gõ để xem gợi ý hoặc lọc, Enter để tìm trên mọi nguồn" maxLength={250} value={query} onFocus={()=>setSuggestOpen(true)} onBlur={()=>setSuggestOpen(false)} onChange={e=>{Q(e.target.value);setSuggestOpen(true);}}/>
   {!!query&&<button type="button" className="icon-button" aria-label="Xóa từ khóa" title="Xóa từ khóa" onClick={()=>Q('')}><X size={16} aria-hidden="true"/></button>}
@@ -124,12 +133,94 @@ export function LibraryViews(p:Props){
     {activeFilters>0&&<button type="button" onClick={()=>{setFinished(false);setAdultOnly(false);setLocalMinimum(0);setFavStateFilter('all');setFavTagFilter('');menuTrigger.current?.focus();}}>Đặt lại bộ lọc</button>}
    </div>}
   </div>
- </form><LiveSearchSuggestions open={p.visible&&suggestOpen} query={query} api={api} sources={p.sources} localItems={localSuggestItems} onOpenManga={m=>p.openDetail(m)} onOpenSource={s=>p.openSource(s.name)} onOpenTag={p.onOpenTag} onPickQuery={q=>{Q(q);submitGlobal(q);}} onSubmitGlobal={()=>submitGlobal(query)} onClose={()=>setSuggestOpen(false)}/></div>;
- const categories=[...local.categories].sort((a,b)=>a.sort_key-b.sort_key), selected=categories.find(c=>c.category_id===category);
- const fav=[...local.favourites].filter(r=>r.manga&&(!selected||r.category_id===category)&&match(counted(r.manga).title,query)&&passes(r.manga,false)).sort((a,b)=>Number(b.pinned)-Number(a.pinned)||(sort==='name'?counted(a.manga).title.localeCompare(counted(b.manga).title,'vi'):sort==='source'?a.manga.source.localeCompare(b.manga.source):b.created_at-a.created_at));
- const history=local.history.filter(r=>r.manga&&match(counted(r.manga).title,query)&&passes(r.manga,true));
- const states=new Map(local.sources.map(s=>[s.source,s]));
- const top=Object.entries(local.history.reduce<Record<string,number>>((out,r)=>{if(r.manga)out[r.manga.source]=(out[r.manga.source]??0)+1;return out;},{})).sort((a,b)=>b[1]-a[1]).slice(0,8);
+ </form><LiveSearchSuggestions open={p.visible&&suggestOpen} query={query} api={api} sources={p.sources} localItems={localSuggestItems} onOpenManga={m=>openDetail(m)} onOpenSource={s=>p.openSource(s.name)} onOpenTag={p.onOpenTag} onPickQuery={q=>{Q(q);submitGlobal(q);}} onSubmitGlobal={()=>submitGlobal(query)} onClose={()=>setSuggestOpen(false)}/></div>:null;
+ const categories=useMemo(()=>tab==='favourites'?[...local.categories].sort((a,b)=>a.sort_key-b.sort_key):EMPTY_CATEGORIES,[tab,local.categories]);
+ const selected=useMemo(()=>categories.find(c=>c.category_id===category),[categories,category]);
+ const favCards=useMemo(()=>{
+  if(tab!=='favourites')return EMPTY_CARDS;
+  const rows:Array<{r:Favourite;item:MangaSeed;key:string}>=[];
+  const seen=new Set<string>();
+  const q=query.trim().toLocaleLowerCase();
+  for(const r of local.favourites){
+   if(!r.manga)continue;
+   if(selected&&r.category_id!==category)continue;
+   const item=counted(r.manga);
+   if(q&&!item.title.toLocaleLowerCase().includes(q))continue;
+   const key=countKey(r.manga);
+   const row=progressByManga.get(key),total=item.chaptersCount??row?.chapters;
+   if(localMinimum&&(total??-1)<localMinimum)continue;
+   if(adultOnly&&!['ADULT','PORNOGRAPHIC'].includes(item.contentRating??''))continue;
+   if(finished&&(row?.percent??0)<0.99)continue;
+   if(favTagFilter&&!(item.tags??[]).some(tg=>tg.title.toLocaleLowerCase('vi')===favTagFilter))continue;
+   rows.push({r,item,key});
+  }
+  rows.sort((a,b)=>Number(b.r.pinned)-Number(a.r.pinned)||(sort==='name'?a.item.title.localeCompare(b.item.title,'vi'):sort==='source'?a.r.manga.source.localeCompare(b.r.manga.source):b.r.created_at-a.r.created_at));
+  const out:Card[]=[];
+  for(const {r,item,key} of rows){
+   if(seen.has(key))continue;
+   seen.add(key);
+   const rawSeed=seed(r.manga);
+   out.push({
+    key,
+    manga:item,
+    progress:progressByManga.get(key)?.percent,
+    subtitle:r.pinned?`${r.manga.source} · Đã ghim`:undefined,
+    open:()=>openDetail(rawSeed),
+    onRemove:()=>action(()=>api.setMangaCategories(rawSeed,selected?local.favourites.filter(f=>f.manga_id===r.manga_id&&f.category_id!==selected.category_id).map(f=>f.category_id):[])),
+    removeLabel:selected?`Xóa khỏi "${selected.title}"`:'Xóa khỏi yêu thích',
+    removing:busy,
+   });
+  }
+  return out;
+ },[tab,local.favourites,selected,category,query,counted,progressByManga,localMinimum,adultOnly,finished,favTagFilter,sort,openDetail,action,busy]);
+ const historyGroups=useMemo(()=>{
+  if(tab!=='history')return EMPTY_HISTORY_GROUPS;
+  const q=query.trim().toLocaleLowerCase();
+  const filtered:Array<{r:History;item:MangaSeed}>=[];
+  for(const r of local.history){
+   if(!r.manga)continue;
+   const item=counted(r.manga);
+   if(q&&!item.title.toLocaleLowerCase().includes(q))continue;
+   const key=countKey(r.manga);
+   const total=item.chaptersCount??r.chapters;
+   if(localMinimum&&(total??-1)<localMinimum)continue;
+   if(adultOnly&&!['ADULT','PORNOGRAPHIC'].includes(item.contentRating??''))continue;
+   if(finished&&r.percent<0.99)continue;
+   if(favStateFilter!=='all'&&(favStateFilter==='inFav'?!favKeySet.has(key):favKeySet.has(key)))continue;
+   filtered.push({r,item});
+  }
+  const wrapped=filtered.map(entry=>({updated_at:entry.r.updated_at,entry}));
+  return groupHistoryByDate(wrapped).map(g=>({
+   title:g.title,
+   cards:g.items.map(({entry:{r,item}})=>{
+    const rawSeed=seed(r.manga);
+    return {
+     key:r.manga_id,
+     manga:item,
+     progress:r.percent,
+     subtitle:`${r.manga.source} · Trang ${r.page+1}`,
+     open:()=>openDetail(rawSeed,{chapterId:r.chapter_id,page:r.page,scroll:r.scroll}),
+     onRemove:()=>action(()=>api.removeHistoryItem(r.manga_id)),
+     removeLabel:'Bỏ khỏi lịch sử',
+     removing:busy,
+    } satisfies Card;
+   }),
+  }));
+ },[tab,local.history,query,counted,localMinimum,adultOnly,finished,favStateFilter,favKeySet,openDetail,action,busy]);
+ const bookmarkCards=useMemo(()=>{
+  if(tab!=='bookmarks')return EMPTY_CARDS;
+  return local.bookmarks.filter(r=>r.manga&&match(r.manga.title,query)).map(r=>{
+   const rawSeed=seed(r.manga);
+   return {
+    key:r.manga.id,
+    manga:counted(r.manga),
+    open:()=>openDetail(rawSeed),
+    actions:r.bookmarks.map(b=><div className="toolbar" key={`${b.chapter_id}:${b.page_id}`}><button onClick={()=>openDetail(rawSeed,{chapterId:b.chapter_id,page:b.page,scroll:b.scroll,fromBookmark:true})}>Trang {b.page+1}</button><button aria-label={`Bỏ dấu trang ${b.page+1}`} disabled={busy} onClick={()=>action(()=>api.removeBookmark(r.manga.id,b.chapter_id,b.page_id,b.page))}>Bỏ</button></div>),
+   } satisfies Card;
+  });
+ },[tab,local.bookmarks,query,counted,openDetail,busy,action]);
+ const states=useMemo(()=>tab==='sources'?new Map(local.sources.map(s=>[s.source,s])):EMPTY_SOURCE_STATE_MAP,[tab,local.sources]);
+ const top=useMemo(()=>(tab==='sources'||tab==='statistics')?Object.entries(local.history.reduce<Record<string,number>>((out,r)=>{if(r.manga)out[r.manga.source]=(out[r.manga.source]??0)+1;return out;},{})).sort((a,b)=>b[1]-a[1]).slice(0,8):EMPTY_TOP_SOURCES,[tab,local.history]);
  const catalog=tab==='sources'?p.exploreIntent:undefined;
  return <>{(tab==='history'||tab==='favourites')&&<header className="view-topbar">{searchBar}</header>}{tab==='settings'&&<header className="view-topbar"><div className="topbar-head"><h1>{tabLabel(tab)}</h1><ThemeToggle settings={settings} update={p.update}/></div></header>}{error&&<p className="error" role="alert">{error}</p>}{note&&<p role="status">{note}</p>}
  {tab==='favourites'&&<>
@@ -150,7 +241,7 @@ export function LibraryViews(p:Props){
    <button type="button" className="quick-chip" aria-pressed={localMinimum===50} onClick={()=>setLocalMinimum(n=>n===50?0:50)}>50+ chương</button>
    {favTopTags.map(t=><button type="button" key={t.key} className="quick-chip" aria-pressed={favTagFilter===t.key} onClick={()=>setFavTagFilter(prev=>prev===t.key?'':t.key)}>{t.title}</button>)}
   </div>
-  {grid([...new Map(fav.map(r=>[countKey(r.manga),r])).values()].map(r=>({key:countKey(r.manga),manga:counted(r.manga),progress:progressByManga.get(countKey(r.manga))?.percent,subtitle:r.pinned?`${r.manga.source} · Đã ghim`:undefined,open:()=>p.openDetail(seed(r.manga)),onRemove:()=>action(()=>api.setMangaCategories(seed(r.manga),selected?local.favourites.filter(f=>f.manga_id===r.manga_id&&f.category_id!==selected.category_id).map(f=>f.category_id):[])),removeLabel:selected?`Xóa khỏi "${selected.title}"`:'Xóa khỏi yêu thích',removing:busy})))}
+  {grid(favCards)}
  </>}
  {tab==='history'&&<>
   <div className="quick-filter-row" role="group" aria-label="Lọc nhanh lịch sử">
@@ -160,10 +251,10 @@ export function LibraryViews(p:Props){
    <button type="button" className="quick-chip" aria-pressed={adultOnly} onClick={()=>setAdultOnly(v=>!v)}>18+</button>
    <button type="button" className="quick-chip" aria-pressed={localMinimum===50} onClick={()=>setLocalMinimum(n=>n===50?0:50)}>50+ chương</button>
   </div>
-  {groupHistoryByDate(history).map(g=><section key={g.title}><h2>{g.title}</h2>{grid(g.items.map(r=>({key:r.manga_id,manga:counted(r.manga),progress:r.percent,subtitle:`${r.manga.source} · Trang ${r.page+1}`,open:()=>p.openDetail(seed(r.manga),{chapterId:r.chapter_id,page:r.page,scroll:r.scroll}),onRemove:()=>action(()=>api.removeHistoryItem(r.manga_id)),removeLabel:'Bỏ khỏi lịch sử',removing:busy})))}</section>)}{(activeFilters>0||!!query.trim())&&local.history.length>0&&!history.length&&<p className="muted">Không có truyện phù hợp với bộ lọc hiện tại.</p>}{!local.history.length&&<p>Chưa có lịch sử. Đọc truyện hoặc nhập backup để bắt đầu.</p>}
+  {historyGroups.map(g=><section key={g.title}><h2>{g.title}</h2>{grid(g.cards)}</section>)}{(activeFilters>0||!!query.trim())&&local.history.length>0&&!historyGroups.length&&<p className="muted">Không có truyện phù hợp với bộ lọc hiện tại.</p>}{!local.history.length&&<p>Chưa có lịch sử. Đọc truyện hoặc nhập backup để bắt đầu.</p>}
  </>}
- {tab==='bookmarks'&&<>{grid(local.bookmarks.filter(r=>r.manga&&match(r.manga.title,query)).map(r=>({key:r.manga.id,manga:counted(r.manga),open:()=>p.openDetail(seed(r.manga)),actions:r.bookmarks.map(b=><div className="toolbar" key={`${b.chapter_id}:${b.page_id}`}><button onClick={()=>p.openDetail(seed(r.manga),{chapterId:b.chapter_id,page:b.page,scroll:b.scroll,fromBookmark:true})}>Trang {b.page+1}</button><button aria-label={`Bỏ dấu trang ${b.page+1}`} disabled={busy} onClick={()=>action(()=>api.removeBookmark(r.manga.id,b.chapter_id,b.page_id,b.page))}>Bỏ</button></div>)})))}</>}
- {tab==='explore'&&<DiscoverView visible={p.visible} sources={p.sources} enabledSources={p.enabledSources??[]} localSuggestItems={localSuggestItems} libraryRows={discoverLibraryRows} dismissed={p.dismissed??[]} dismissedKeys={p.dismissedKeys??new Set()} mangaOverrides={p.mangaOverrides} chapterCounts={p.chapterCounts} settings={settings} update={p.update} onOpenDetail={p.openDetail} onOpenSource={p.openSource} onOpenTag={p.onOpenTag} onOpenSourcesTab={p.onOpenSourcesTab??(()=>{})} onGlobalSearch={p.onGlobalSearch} onOpenAdvancedSearch={p.onOpenAdvancedSearch} onDismissManga={p.onDismissManga??(async()=>{})} onClearDismissed={p.onClearDismissed??(async()=>{})}/>}
+ {tab==='bookmarks'&&<>{grid(bookmarkCards)}</>}
+ {tab==='explore'&&<DiscoverView visible={p.visible} sources={p.sources} enabledSources={p.enabledSources??EMPTY_STRINGS} localSuggestItems={localSuggestItems} libraryRows={discoverLibraryRows} dismissed={p.dismissed??EMPTY_DISMISSED} dismissedKeys={p.dismissedKeys??EMPTY_STRING_SET} mangaOverrides={p.mangaOverrides} chapterCounts={p.chapterCounts} settings={settings} update={p.update} onOpenDetail={p.openDetail} onOpenSource={p.openSource} onOpenTag={p.onOpenTag} onOpenSourcesTab={p.onOpenSourcesTab??NOOP} onGlobalSearch={p.onGlobalSearch} onOpenAdvancedSearch={p.onOpenAdvancedSearch} onDismissManga={p.onDismissManga??ASYNC_NOOP} onClearDismissed={p.onClearDismissed??ASYNC_NOOP}/>}
  {tab==='sources'&&<><div hidden={!!catalog}><SourcesPanel p={p} states={states} busy={busy} action={action} localSuggestItems={localSuggestItems} topSources={top}/></div>{catalog&&<Explore key={catalog.id} {...p} source={catalog.source} exploreIntent={catalog}/>}</>}
  {tab==='statistics'&&<><dl className="rows">{[['Truyện trong thư viện',new Set(local.favourites.map(r=>r.manga_id)).size],['Truyện trong lịch sử',local.history.length],['Dấu trang',local.bookmarks.reduce((n,g)=>n+g.bookmarks.length,0)],['Nguồn đã bật',local.sources.filter(s=>s.enabled).length],['Quy tắc tẩy ảnh',local.hidden.length]].map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl><h2>Nguồn đọc nhiều</h2><dl className="rows">{top.map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl></>}
  {tab==='settings'&&<div className="settings-split"><nav className="settings-nav" aria-label={tabLabel('settings')}>{settingsGroups.map(([id,labelKey,Icon])=>{const label=t(labelKey);return <button type="button" data-settings-group={id} key={id} aria-label={label} title={label} aria-pressed={settingsGroup===id} onClick={()=>setSettingsGroup(id)}><Icon size={20} aria-hidden="true" focusable="false"/></button>;})}</nav><div className="settings-grid"><section hidden={settingsGroup!=='appearance'} className="section-panel settings-fields"><h2>{t('settings.appearance')}</h2>
@@ -209,10 +300,81 @@ export function LibraryViews(p:Props){
   <section hidden={settingsGroup!=='shortcuts'} className="section-panel"><h2>{t('settings.shortcuts')}</h2><ShortcutEditor shortcuts={settings.reader_shortcuts} onChange={reader_shortcuts=>p.update({reader_shortcuts})}/></section>
   <section hidden={settingsGroup!=='sync'} className="section-panel settings-fields"><LanSyncSettingsPanel visible={p.visible&&tab==='settings'&&settingsGroup==='sync'} enabled={settings.lan_sync_enabled} onToggle={v=>p.update({lan_sync_enabled:v})} onReload={p.reload}/></section>
   <section hidden={settingsGroup!=='backup'} className="section-panel"><h2>{t('settings.backup')}</h2><p>{t('settings.backupHint')}</p><div className="toolbar"><button disabled={busy} onClick={()=>void run(async()=>{P(undefined);const path=await open({filters:[{name:'Kotatsu backup',extensions:['zip']}]});if(typeof path==='string')P({path,data:await api.inspectBackup(path)});})}>{t('settings.pickBackup')}</button><button disabled={busy} onClick={()=>void run(async()=>{const path=await save({defaultPath:'kotatsu-desktop.bk.zip'});if(path){await api.exportBackup(path);N('Đã xuất backup. Chỉ chia sẻ tệp với người bạn tin cậy.');}})}>{t('settings.exportBackup')}</button></div>{preview&&<><dl className="rows">{Object.entries(preview.data.sections).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl><button className="primary" disabled={busy} onClick={()=>void run(async()=>{await api.importBackup(preview.path);P(undefined);await Promise.all([p.reload(),p.reloadSettings()]);try{const result=await api.syncErase();N(`Đã nhập backup và đồng bộ ${result.count} quy tắc ảnh.`);}catch(e){E(`Đã nhập backup nhưng chưa đồng bộ tẩy ảnh: ${e}`);}})}>{t('settings.importBackup')}</button></>}</section>
+  <section hidden={settingsGroup!=='updates'} className="section-panel settings-fields">
+   <h2>{t('settings.updates')}</h2>
+   <p className="muted">{t('settings.updatesHint')}</p>
+   <ToggleSwitch checked={settings.auto_check_updates} label={t('settings.autoCheckUpdates')} onChange={v=>p.update({auto_check_updates:v})}/>
+   <dl className="rows">
+    <div><dt>{t('settings.currentVersion')}</dt><dd>v{p.updateInfo?.currentVersion??'0.63.0'}</dd></div>
+    <div><dt>{t('settings.buildMode')}</dt><dd>{p.updateInfo?.isPortable?t('settings.buildPortable'):t('settings.buildInstaller')}</dd></div>
+    {p.updateCheckedAt&&<div><dt>{t('settings.lastChecked')}</dt><dd>{new Intl.DateTimeFormat(lang==='vi'?'vi-VN':lang==='ja'?'ja-JP':lang==='ko'?'ko-KR':lang==='zh'?'zh-CN':'en-US',{dateStyle:'short',timeStyle:'short'}).format(new Date(p.updateCheckedAt))}</dd></div>}
+   </dl>
+   <div className="toolbar">
+    <button type="button" className="primary" aria-busy={Boolean(p.updateChecking)} disabled={Boolean(p.updateChecking)} onClick={()=>void p.onCheckUpdates?.()}>
+     <RefreshCw size={16} className={p.updateChecking?'spin':undefined} aria-hidden="true"/>
+     {p.updateChecking?t('update.checking'):t('update.checkNow')}
+    </button>
+   </div>
+   {p.updateError&&<div className="update-status-card" data-status="error" role="alert">
+    <span>{t('update.checkError',{error:p.updateError})}</span>
+   </div>}
+   {!p.updateError&&p.updateInfo?.hasUpdate&&<div className="update-status-card" data-status="available" role="status">
+    <span>{t('update.availableStatus',{version:p.updateInfo.latestVersion,current:p.updateInfo.currentVersion})}</span>
+    {p.onOpenUpdateModal&&<button type="button" className="primary" onClick={p.onOpenUpdateModal}>{t('update.viewAndUpdate')}</button>}
+   </div>}
+   {!p.updateError&&p.updateInfo&&!p.updateInfo.hasUpdate&&<div className="update-status-card" data-status="latest" role="status">
+    <span>{t('update.upToDate',{version:p.updateInfo.currentVersion})}</span>
+   </div>}
+   {!!settings.skipped_update_version&&<div className="update-skip-row">
+    <span className="muted">{t('update.skippedVersionLabel',{version:settings.skipped_update_version})}</span>
+    {p.onClearSkippedUpdate&&<button type="button" onClick={p.onClearSkippedUpdate}>{t('update.clearSkip')}</button>}
+   </div>}
+  </section>
  
  </div></div>}
  </>;
-}
+},(prev,next)=>{
+ if(!prev.visible&&!next.visible&&prev.tab===next.tab&&prev.exploreIntent===next.exploreIntent)return true;
+ return (
+  prev.visible===next.visible
+  &&prev.tab===next.tab
+  &&prev.local===next.local
+  &&prev.sources===next.sources
+  &&prev.settings===next.settings
+  &&prev.chapterCounts===next.chapterCounts
+  &&prev.mangaOverrides===next.mangaOverrides
+  &&prev.sourceDomains===next.sourceDomains
+  &&prev.sourceHealth===next.sourceHealth
+  &&prev.exploreIntent===next.exploreIntent
+  &&prev.dismissed===next.dismissed
+  &&prev.dismissedKeys===next.dismissedKeys
+  &&prev.enabledSources===next.enabledSources
+  &&prev.onSourceDomainsChange===next.onSourceDomainsChange
+  &&prev.rememberCounts===next.rememberCounts
+  &&prev.onHealthUpdate===next.onHealthUpdate
+  &&prev.onClearHealth===next.onClearHealth
+  &&prev.onDismissManga===next.onDismissManga
+  &&prev.onClearDismissed===next.onClearDismissed
+  &&prev.onOpenSourcesTab===next.onOpenSourcesTab
+  &&prev.onOpenOnboarding===next.onOpenOnboarding
+  &&prev.openSource===next.openSource
+  &&prev.onOpenTag===next.onOpenTag
+  &&prev.onCloseSource===next.onCloseSource
+  &&prev.onGlobalSearch===next.onGlobalSearch
+  &&prev.onOpenAdvancedSearch===next.onOpenAdvancedSearch
+  &&prev.update===next.update
+  &&prev.openDetail===next.openDetail
+  &&prev.reload===next.reload
+  &&prev.reloadSettings===next.reloadSettings
+  &&prev.updateInfo===next.updateInfo
+  &&prev.updateChecking===next.updateChecking
+  &&prev.updateError===next.updateError
+  &&prev.updateCheckedAt===next.updateCheckedAt
+  &&prev.onCheckUpdates===next.onCheckUpdates
+  &&prev.onOpenUpdateModal===next.onOpenUpdateModal
+  &&prev.onClearSkippedUpdate===next.onClearSkippedUpdate
+ );
+});
 type DraftFilter=Omit<ListFilter,'offset'|'query'>;
 const filterGroups=[['states','Trạng thái'],['contentRatings','Mức nội dung'],['contentTypes','Dạng truyện'],['demographics','Đối tượng']] as const;
 const filterLabels:Record<string,string>={POPULARITY:'Phổ biến',POPULARITY_ASC:'Ít phổ biến',POPULARITY_MONTH:'Phổ biến tháng',POPULARITY_WEEK:'Phổ biến tuần',POPULARITY_TODAY:'Phổ biến hôm nay',CHAPTERS:'Nhiều chương',UPDATED:'Mới cập nhật',UPDATED_ASC:'Cũ nhất',NEWEST:'Mới nhất',NEWEST_ASC:'Cũ nhất',ADDED:'Mới thêm',RATING:'Đánh giá',NAME:'Tên A–Z',ALPHABETICAL:'Tên A–Z',ALPHABETICAL_DESC:'Tên Z–A',ONGOING:'Đang tiến hành',FINISHED:'Hoàn thành',PAUSED:'Tạm dừng',ABANDONED:'Ngừng phát hành',UPCOMING:'Sắp phát hành',RESTRICTED:'Hạn chế',SAFE:'Mọi lứa tuổi',SUGGESTIVE:'Gợi cảm',ADULT:'18+',MANGA:'Manga',MANHWA:'Manhwa',MANHUA:'Manhua',COMICS:'Truyện tranh',NOVEL:'Tiểu thuyết',ONE_SHOT:'Truyện ngắn',OTHER:'Khác',SHOUNEN:'Shōnen',SHOUJO:'Shōjo',SEINEN:'Seinen',JOSEI:'Josei',NONE:'Không phân loại'};
@@ -428,6 +590,7 @@ function Explore(p:Props&{source:string;exploreIntent:ExploreIntent}){
   ...(active.originalLocale?[{key:'locale',label:`Ngôn ngữ gốc: ${languageLabel(active.originalLocale)}`,next:{...active,originalLocale:undefined}}]:[]),
   ...(active.order?[{key:'sort',label:vf(active.order),next:{...active,order:undefined}}]:[]),...(['tags','tagsExclude',...filterGroups.map(g=>g[0])] as const).flatMap(key=>(active[key]??[]).map(value=>({key:`${key}:${value}`,label:(key==='tagsExclude'?'Loại trừ: ':'')+(active.tagTitles?.[value]??opts?.tags.find(t=>t.key===value)?.title??vf(value)),next:{...active,[key]:active[key]?.filter(v=>v!==value)}})))];
  const current=p.sources.find(s=>s.name===p.source);
+ const exploreCards=useMemo(()=>counts.items.map(m=>({key:m.id,manga:withChapterCount(m,p.chapterCounts),open:()=>p.openDetail(m)})),[counts.items,p.chapterCounts,p.openDetail]);
  if(domainOpen)return <SourceDomainEditor source={p.source} title={current?.title??p.source} onClose={()=>{setDomainOpen(false);requestAnimationFrame(()=>catMenuTrigger.current?.focus());}} onSaved={domains=>{
   p.onSourceDomainsChange(domains);setDomainOpen(false);O(undefined);FE('');V(false);
   if(/HTTP (401|403|429)\b/.test(error)||isVerificationError(error)||(current&&isKnownProtected(current,p.sourceHealth)))return;
@@ -485,7 +648,7 @@ function Explore(p:Props&{source:string;exploreIntent:ExploreIntent}){
    <div className="toolbar filter-actions"><button type="button" className="primary" disabled={!validYears(filter)} onClick={commitFilters}>Áp dụng</button><button type="button" onClick={clearFilters}>Xóa bộ lọc</button></div></>}
    </section>}
   <div className="explore-results" ref={resultsWrapRef}>{busy&&!items.length&&<p role="status">Đang tải truyện…</p>}{error&&!items.length&&<p role="alert" className="error">{error} {isVerificationError(error)&&<VerifyHandoffButton url={sourceUrl} source={p.source}/>} {!(/HTTP (401|403|429)\b/.test(error))&&<button onClick={()=>{const {offset:_,query:word,...f}=applied.current.filter;load(false,{source:p.source,query:word??'',filter:f});}}>Thử lại</button>}</p>}{!busy&&!error&&!items.length&&<p>Nguồn không trả về truyện phù hợp.</p>}
- <MangaGrid cards={counts.items.map(m=>({key:m.id,manga:withChapterCount(m,p.chapterCounts),open:()=>p.openDetail(m)}))} mode={p.settings.view_mode} density={p.settings.grid_density} columns={p.settings.grid_columns} showChaptersBadge={p.settings.show_chapters_badge} showNsfwBadge={p.settings.show_nsfw_badge}/><div className="explore-tail" ref={tail}>{scanEnabled&&items.length>0&&!counts.items.length&&!busy&&!scanRunning&&<p>Chưa có truyện đã xác minh đạt ngưỡng.</p>}{items.length>0&&(error?<p role="alert">{/HTTP 403\b/.test(error)?"Nguồn chặn yêu cầu từ ứng dụng (HTTP 403) ở trang tiếp theo.":error} {isVerificationError(error)&&<VerifyHandoffButton url={sourceUrl} source={p.source}/>} {(/HTTP (401|403|429)\b/.test(error))?<span>Vẫn giữ các truyện đã tải.</span>:<button onClick={()=>load(true)}>Thử lại</button>}</p>:busy?<p role="status" className="explore-loading-more">Đang tải thêm truyện…</p>:!more?<p>Đã xem hết kết quả.</p>:null)}</div></div></div></>;
+ <MangaGrid cards={exploreCards} mode={p.settings.view_mode} density={p.settings.grid_density} columns={p.settings.grid_columns} showChaptersBadge={p.settings.show_chapters_badge} showNsfwBadge={p.settings.show_nsfw_badge}/><div className="explore-tail" ref={tail}>{scanEnabled&&items.length>0&&!counts.items.length&&!busy&&!scanRunning&&<p>Chưa có truyện đã xác minh đạt ngưỡng.</p>}{items.length>0&&(error?<p role="alert">{/HTTP 403\b/.test(error)?"Nguồn chặn yêu cầu từ ứng dụng (HTTP 403) ở trang tiếp theo.":error} {isVerificationError(error)&&<VerifyHandoffButton url={sourceUrl} source={p.source}/>} {(/HTTP (401|403|429)\b/.test(error))?<span>Vẫn giữ các truyện đã tải.</span>:<button onClick={()=>load(true)}>Thử lại</button>}</p>:busy?<p role="status" className="explore-loading-more">Đang tải thêm truyện…</p>:!more?<p>Đã xem hết kết quả.</p>:null)}</div></div></div></>;
 }
 
 function SourceDomainEditor({source,title,onClose,onSaved}:{source:string;title:string;onClose:()=>void;onSaved:(domains:Record<string,SourceDomainOverride>)=>void}){
