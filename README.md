@@ -2,6 +2,8 @@
 
 <img src="./src-tauri/icons/128x128.png" alt="Kotatsu Green" width="84"/>
 
+**English** · [Tiếng Việt](./docs/README.vi.md) · [日本語](./docs/README.ja.md) · [한국어](./docs/README.ko.md) · [中文](./docs/README.zh.md)
+
 **[Kotatsu Desktop](https://github.com/maxleverup/kotatsu-desktop) is a free and open-source Windows manga reader from the
 Kotatsu Green project, featuring built-in online sources and automatic Wi-Fi sync with the Kotatsu Green Android app.**
 
