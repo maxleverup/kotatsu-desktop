@@ -51,9 +51,8 @@ Kotatsu Green project, featuring built-in online sources and automatic Wi-Fi syn
 <br>
 
 <div align="center">
-    <img src="./docs/screenshots/landscape-history.png" alt="History — Landscape view" width="420"/>
-    &nbsp;&nbsp;&nbsp;
-    <img src="./docs/screenshots/landscape-discover.png" alt="Discover — Landscape view" width="420"/>
+    <img src="./docs/screenshots/landscape-history.png" alt="History — Landscape view" width="400"/>
+    <img src="./docs/screenshots/landscape-discover.png" alt="Discover — Landscape view" width="400"/>
 </div>
 
 ### Downloads

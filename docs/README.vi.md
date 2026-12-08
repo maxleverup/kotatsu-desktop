@@ -50,9 +50,8 @@
 <br>
 
 <div align="center">
-    <img src="./screenshots/landscape-history.png" alt="Lịch sử — Dạng ngang" width="420"/>
-    &nbsp;&nbsp;&nbsp;
-    <img src="./screenshots/landscape-discover.png" alt="Khám phá — Dạng ngang" width="420"/>
+    <img src="./screenshots/landscape-history.png" alt="Lịch sử — Dạng ngang" width="400"/>
+    <img src="./screenshots/landscape-discover.png" alt="Khám phá — Dạng ngang" width="400"/>
 </div>
 
 ### Tải xuống

@@ -50,9 +50,8 @@
 <br>
 
 <div align="center">
-    <img src="./screenshots/landscape-history.png" alt="기록 — 가로 보기" width="420"/>
-    &nbsp;&nbsp;&nbsp;
-    <img src="./screenshots/landscape-discover.png" alt="탐색 — 가로 보기" width="420"/>
+    <img src="./screenshots/landscape-history.png" alt="기록 — 가로 보기" width="400"/>
+    <img src="./screenshots/landscape-discover.png" alt="탐색 — 가로 보기" width="400"/>
 </div>
 
 ### 다운로드

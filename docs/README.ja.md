@@ -50,9 +50,8 @@
 <br>
 
 <div align="center">
-    <img src="./screenshots/landscape-history.png" alt="履歴 — 横表示" width="420"/>
-    &nbsp;&nbsp;&nbsp;
-    <img src="./screenshots/landscape-discover.png" alt="探索 — 横表示" width="420"/>
+    <img src="./screenshots/landscape-history.png" alt="履歴 — 横表示" width="400"/>
+    <img src="./screenshots/landscape-discover.png" alt="探索 — 横表示" width="400"/>
 </div>
 
 ### ダウンロード

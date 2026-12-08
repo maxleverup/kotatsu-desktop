@@ -50,9 +50,8 @@
 <br>
 
 <div align="center">
-    <img src="./screenshots/landscape-history.png" alt="历史记录 — 横屏视图" width="420"/>
-    &nbsp;&nbsp;&nbsp;
-    <img src="./screenshots/landscape-discover.png" alt="发现 — 横屏视图" width="420"/>
+    <img src="./screenshots/landscape-history.png" alt="历史记录 — 横屏视图" width="400"/>
+    <img src="./screenshots/landscape-discover.png" alt="发现 — 横屏视图" width="400"/>
 </div>
 
 ### 下载安装
