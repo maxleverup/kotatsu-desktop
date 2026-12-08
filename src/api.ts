@@ -1,7 +1,7 @@
 // src/api.ts — TypeScript / Tauri IPC / Windows
 import {invoke} from '@tauri-apps/api/core';
 import type {AlternativeSortOrder,AppUpdateInfo,ChapterCountItem,DiscoverContentType,DiscoverForYouResult,DiscoverTopResult,DiscoverWindow,FilterCapabilities,MangaDetail,MangaSeed,PageImagePayload,Region,ReaderSettings,Alternatives,Related,GlobalSearchResult,SourceProbeResult,LanSyncStatus,LanSyncRunResult} from './types';
-import {PagesCache,PrewarmedPageCache,createLimiter} from './utils';
+import {PagesCache,PrewarmedPageCache,RelatedCache,createLimiter} from './utils';
 export type DiscoverLibraryRow={source:string;id:string;url:string;publicUrl?:string;coverUrl?:string;title:string;altTitles?:string[];tags?:string[];percent?:number;chapters?:number;updatedAt?:number;isFavourite?:boolean};
 export type DiscoverDismissedRow={source:string;mangaId:string;title:string;tags?:string[]};
 export type ApiClient = <T>(command:string,args?:Record<string,unknown>)=>Promise<T>;
@@ -22,12 +22,20 @@ export type HiddenImage={created_at:number;manga_title?:string;page_id?:string;r
 export function backupManga(m:MangaSeed){return {id:m.id,title:m.title,source:m.source,url:m.url,public_url:m.publicUrl,cover_url:m.coverUrl,large_cover_url:m.largeCoverUrl,rating:m.rating??-1,author:m.authors?.join(', '),alt_title:m.altTitles?.join(', '),state:m.state,content_rating:m.contentRating,tags:m.tags??[]};}
 const PAGES_CACHE_TTL_MS = 5 * 60 * 1000;
 const PAGES_CACHE_MAX = 200;
+const RELATED_CACHE_TTL_MS = 10 * 60 * 1000;
+const RELATED_CACHE_MAX = 80;
 
 export function createApi(call:ApiClient=invoke) {
   const bridge=<T,>(action:string,arg?:string,payload?:unknown)=>call<T>('bridge',{action,arg,payload});
   const pagesCache = new PagesCache<PageItem>({ ttlMs: PAGES_CACHE_TTL_MS, maxEntries: PAGES_CACHE_MAX });
+  const relatedCache = new RelatedCache<Related>({ ttlMs: RELATED_CACHE_TTL_MS, maxEntries: RELATED_CACHE_MAX });
   const peekPages = (handle: string): PageItem[] | undefined => pagesCache.peek(handle);
   const pages = (handle: string): Promise<PageItem[]> => pagesCache.getOrLoad(handle, () => bridge<PageItem[]>('pages', handle));
+  const peekRelated = (payload: string | RelatedRequest): Related | undefined => relatedCache.peek(payload);
+  const related = (payload: string | RelatedRequest): Promise<Related> => relatedCache.getOrLoad(
+    payload,
+    () => bridge<Related>('related', typeof payload === 'string' ? payload : payload.mangaHandle, typeof payload === 'string' ? undefined : payload),
+  );
   return {
     call, sources:()=>bridge<Source[]>('sources'),
     allSources:()=>bridge<Source[]>('sources_all'),
@@ -40,7 +48,8 @@ export function createApi(call:ApiClient=invoke) {
     resolve:(m:MangaSeed)=>bridge<{mangaHandle:string;coverHandle?:string}>('resolve_saved',m.source,{id:m.id,title:m.title,url:m.url,publicUrl:m.publicUrl,coverUrl:m.coverUrl}),
     details:(handle:string,opts?:{fast?:boolean;force?:boolean})=>bridge<MangaDetail>('details',handle,opts),
     chapterCounts:(mangaHandles:string[])=>bridge<{items:ChapterCountItem[]}>('chapter_counts',undefined,{mangaHandles}),
-    related:(payload:string|RelatedRequest)=>bridge<Related>('related',typeof payload==='string'?payload:payload.mangaHandle,typeof payload==='string'?undefined:payload),
+    related,
+    peekRelated,
     alternatives:(query:{title:string;altTitles?:string[];excludeSource:string;sources:string[];locale?:string;sortOrder?:AlternativeSortOrder;referenceChapters?:number;seedCoverUrl?:string})=>bridge<Alternatives>('alternatives',undefined,query),
     image:(handle:string)=>bridge<string>('image',handle),
     coverBinary:async(req:string|{imageHandle?:string;source?:string;url?:string}):Promise<{url:string;byteLength:number;isBlobUrl:true}>=>{

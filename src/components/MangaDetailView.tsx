@@ -4,18 +4,18 @@ import {memo,useCallback,useEffect,useId,useLayoutEffect,useMemo,useRef,useState
 import {save} from '@tauri-apps/plugin-dialog';
 import {ArrowLeft,ArrowLeftRight,ArrowUpDown,Bookmark,Check,ChevronDown,ExternalLink,Eye,EyeOff,Globe,Heart,HeartOff,Layers,LayoutGrid,Link2,List,MoreVertical,Pencil,Play,RefreshCw,Search,Share2,Star,Trash2} from 'lucide-react';
 import {api,prewarmPageBinaries,type Category,type MangaOverride} from '../api';
-import {tabs,type ChapterItem,type DetailSession,type MangaDetail,type MangaSeed,type Resume,type TagItem} from '../types';
+import {type ChapterItem,type DetailSession,type MangaDetail,type MangaSeed,type Resume,type TagItem} from '../types';
 import {cleanDescription,dedupeTags,formatReadingTime} from '../utils';
 import {useI18n} from '../i18n';
+import {appLocaleTag} from '../i18nData';
 import {LanguageFlag} from './LanguageFlag';
-import {languageLabel} from '../sourceLanguages';
 import {CoverImage} from './CoverImage';
 import {DiscoveryShelf,type DiscoveryKind,type DiscoveryTrigger} from './DiscoveryShelf';
 import {SourceFavicon} from './SourceFavicon';
 import {getChapterStatusMap} from '../readChapters';
 import {useBackHandler} from '../backNavigation';
 
-export const chapterName=(c:ChapterItem)=>c.title||`Chương ${c.number??'—'}`;
+export const chapterName=(c:ChapterItem,fallback?:(num:string)=>string)=>c.title||(fallback?fallback(String(c.number??'—')):`Chương ${c.number??'—'}`);
 
 type Props={
  active:boolean;
@@ -56,8 +56,12 @@ type Props={
  onOpenReader:(detail:MangaDetail,chapterIndex:number,initialPage:number,initialScroll:number,bookmarkStart:boolean,incognito?:boolean)=>void;
 };
 
-const status:Record<string,string>={ONGOING:'Đang tiến hành',FINISHED:'Hoàn thành',ABANDONED:'Ngừng phát hành',PAUSED:'Tạm dừng',HIATUS:'Tạm dừng',UPCOMING:'Sắp phát hành',RESTRICTED:'Hạn chế'};
-const date=new Intl.DateTimeFormat('vi-VN',{day:'numeric',month:'short',year:'numeric'});
+const chapterDateFormatters=new Map<string,Intl.DateTimeFormat>();
+const getChapterDateFormatter=(localeTag:string)=>{
+ let fmt=chapterDateFormatters.get(localeTag);
+ if(!fmt){fmt=new Intl.DateTimeFormat(localeTag,{day:'numeric',month:'short',year:'numeric'});chapterDateFormatters.set(localeTag,fmt);}
+ return fmt;
+};
 const CHAPTER_WINDOW_THRESHOLD=100;
 const CHAPTER_INITIAL_WINDOW=90;
 const CHAPTER_WINDOW_STEP=80;
@@ -73,13 +77,14 @@ function computeChapterRange(total:number,anchor:number){
 }
 type ChapterRowProps={chapter:ChapterItem;status:'current'|'read'|'unread'|undefined;isCurrent:boolean;isBookmarked:boolean;onOpen:(c:ChapterItem)=>void;rowRef?:Ref<HTMLButtonElement>};
 const ChapterRow=memo(function ChapterRow({chapter,status:st,isCurrent,isBookmarked,onOpen,rowRef}:ChapterRowProps){
- const formattedDate=chapter.uploadDate&&chapter.uploadDate<=8.64e15?date.format(chapter.uploadDate):null;
+ const {t:tr,lang}=useI18n();
+ const formattedDate=chapter.uploadDate&&chapter.uploadDate<=8.64e15?getChapterDateFormatter(appLocaleTag(lang)).format(chapter.uploadDate):null;
  const sub=[chapter.number!=null?`#${chapter.number}`:null,formattedDate,chapter.branch,chapter.scanlator!==chapter.branch?chapter.scanlator:null].filter(Boolean).join(' · ');
- return <button ref={rowRef} data-read-status={st} className="chapter-row" aria-current={isCurrent?'true':undefined} onClick={()=>onOpen(chapter)}><span className="chapter-copy"><span>{chapterName(chapter)}</span><span className="chapter-sub">{sub}</span></span><span className="chapter-badges">{isBookmarked&&<Bookmark aria-label="Có dấu trang"/>}{st==='read'&&<Check className="chapter-read-icon" aria-label="Đã đọc"/>}{st==='current'&&<Play className="chapter-read-icon" aria-label="Đang đọc"/>}</span></button>;
+ return <button ref={rowRef} data-read-status={st} className="chapter-row" aria-current={isCurrent?'true':undefined} onClick={()=>onOpen(chapter)}><span className="chapter-copy"><span>{chapterName(chapter,num=>tr('detail.chapterFallback',{num}))}</span><span className="chapter-sub">{sub}</span></span><span className="chapter-badges">{isBookmarked&&<Bookmark aria-label={tr('detail.hasBookmarkAria')}/>}{st==='read'&&<Check className="chapter-read-icon" aria-label={tr('reader.readAria')}/>}{st==='current'&&<Play className="chapter-read-icon" aria-label={tr('reader.readingAria')}/>}</span></button>;
 });
 
 export const MangaDetailView=memo(function MangaDetailView(p:Props){
- const {t:tr,langLabel,filterLabel}=useI18n();
+ const {t:tr,lang,tabLabel,langLabel,filterLabel}=useI18n();
  const {session,override}=p,d=session.detail;
  const m=useMemo<MangaSeed>(()=>{
   const raw={...session.seed,...d,coverHandle:d?.coverHandle??session.seed.coverHandle,coverUrl:d?.coverUrl??session.seed.coverUrl};
@@ -262,17 +267,17 @@ export const MangaDetailView=memo(function MangaDetailView(p:Props){
  const openChapterRef=useRef(open);openChapterRef.current=open;
  const handleOpenChapter=useCallback((chapter:ChapterItem)=>openChapterRef.current(chapter),[ ]);
  const statuses=useMemo(()=>getChapterStatusMap(sortedChapters,match?.c.id,p.readChapterIds,p.historyResume?.chapterId??(!bookmark?match?.c.id:undefined)),[sortedChapters,match?.c.id,p.readChapterIds,p.historyResume?.chapterId,bookmark]);
- const term=query.normalize('NFKC').trim().toLocaleLowerCase('vi');
+ const term=query.normalize('NFKC').trim().toLocaleLowerCase(lang);
  const found=useMemo(()=>{
   const list=sorted.filter(({c})=>{
    const st=statuses.get(c.id);
    return (branch===null||(c.branch??'')===branch)&&(!onlyBookmarked||p.bookmarkedChapters.has(c.id))&&
     (readFilter==='all'||(readFilter==='unread'?st==='unread':st==='read'))&&
-    (!term||[chapterName(c),c.number,c.branch,c.scanlator].join(' ').normalize('NFKC').toLocaleLowerCase('vi').includes(term));
+    (!term||[chapterName(c,num=>tr('detail.chapterFallback',{num})),c.number,c.branch,c.scanlator].join(' ').normalize('NFKC').toLocaleLowerCase(lang).includes(term));
   });
   if(p.chaptersReverse)list.reverse();
   return list;
- },[sorted,statuses,branch,onlyBookmarked,p.bookmarkedChapters,readFilter,term,p.chaptersReverse]);
+ },[sorted,statuses,branch,onlyBookmarked,p.bookmarkedChapters,readFilter,term,p.chaptersReverse,lang,tr]);
  const listKey=`${session.viewId}:${d?.mangaHandle??''}:${branch??''}:${readFilter}:${onlyBookmarked?1:0}:${p.chaptersReverse?1:0}:${term}:${found.length}`;
  const anchorIdx=useMemo(()=>match?found.findIndex(({c})=>c.id===match.c.id):-1,[found,match]);
  const [chapterWindow,setChapterWindow]=useState<{key:string;start:number;end:number}>(()=>({key:listKey,...computeChapterRange(found.length,anchorIdx)}));
@@ -329,8 +334,8 @@ export const MangaDetailView=memo(function MangaDetailView(p:Props){
  const visibleFound=useMemo(()=>found.slice(activeRange.start,activeRange.end),[found,activeRange.start,activeRange.end]);
  const authors=useMemo(()=>[...new Set(m.authors?.map(a=>a.trim()).filter(a=>a&&!/^đang cập nhật$/i.test(a)))],[m.authors]);
  const run=async(fn:()=>Promise<void>)=>{S(true);F('');N('');try{await fn();}catch(e){F(String(e));}finally{S(false);}};
- const removeFavourite=()=>void run(async()=>{await p.onSetCategories([]);M(false);N('Đã xóa khỏi danh sách yêu thích.');});
- const back=`Quay lại ${p.previousTitle??tabs[session.originTab]}`;
+ const removeFavourite=()=>void run(async()=>{await p.onSetCategories([]);M(false);N(tr('detail.removedFromFav'));});
+ const back=tr('detail.backTo',{target:p.previousTitle??tabLabel(session.originTab)});
 
  const triggerDiscovery=(kind:DiscoveryKind)=>{
   setDetailMenuOpen(false);
@@ -349,16 +354,16 @@ export const MangaDetailView=memo(function MangaDetailView(p:Props){
   const safeName=(m.title.replace(/[<>:"/\\|?*\x00-\x1f]+/g,' ').trim().slice(0,80)||'Kotatsu Manga');
   const chosen=await save({
    defaultPath:`${safeName}.lnk`,
-   filters:[{name:'Lối tắt Kotatsu (.lnk)',extensions:['lnk']},...(m.publicUrl?[{name:'Lối tắt trang web (.url)',extensions:['url']}]:[])],
+   filters:[{name:tr('detail.shortcutLnkFilter'),extensions:['lnk']},...(m.publicUrl?[{name:tr('detail.shortcutUrlFilter'),extensions:['url']}]:[])],
   });
   if(!chosen)return;
   await api.createShortcut(chosen,m.source,m.id,m.title,m.publicUrl||undefined);
-  N('Đã tạo lối tắt truyện.');
+  N(tr('detail.shortcutCreated'));
  });
  const shareLink=()=>void run(async()=>{
   if(!m.publicUrl)return;
   await navigator.clipboard.writeText(m.publicUrl);
-  N('Đã sao chép liên kết truyện.');
+  N(tr('detail.copiedLink'));
  });
 
  const sourceLabel=p.sourceTitle??m.source;
@@ -371,30 +376,30 @@ export const MangaDetailView=memo(function MangaDetailView(p:Props){
   if(portrait&&!modal)setDrawer(true);
  };
 
- return <article aria-label="Chi tiết" className={`detail-split${portrait?' is-portrait':''}`} data-drawer={portrait?(modal?'open':'collapsed'):'landscape'}>
- <section ref={infoPaneRef} className="detail-info-pane" aria-label="Thông tin truyện" tabIndex={0} inert={modal} onScroll={e=>setScrolled(e.currentTarget.scrollTop>42)}>
+ return <article aria-label={tr('detail.aria')} className={`detail-split${portrait?' is-portrait':''}`} data-drawer={portrait?(modal?'open':'collapsed'):'landscape'}>
+ <section ref={infoPaneRef} className="detail-info-pane" aria-label={tr('detail.infoPaneAria')} tabIndex={0} inert={modal} onScroll={e=>setScrolled(e.currentTarget.scrollTop>42)}>
  <div className="detail-backdrop" data-loaded={backdrop?'true':undefined} data-nsfw={['ADULT','PORNOGRAPHIC'].includes(m.contentRating??'')?'true':undefined} aria-hidden="true" style={backdrop?{backgroundImage:`url(${JSON.stringify(backdrop)})`}:undefined}/>
  <header className="detail-floating-topbar" data-scrolled={scrolled?'true':undefined}>
   <button type="button" className="icon-button detail-top-back" aria-label={back} title={back} onClick={p.onBack}><ArrowLeft aria-hidden="true"/></button>
   <div className="detail-tools">
-   {m.publicUrl&&<button type="button" className="icon-button" aria-label="Chia sẻ liên kết" title="Sao chép liên kết" onClick={shareLink}><Share2 aria-hidden="true"/></button>}
-   <button type="button" className="icon-button" aria-label="Làm mới" title="Làm mới" disabled={session.loading} onClick={p.onRefresh}><RefreshCw aria-hidden="true"/></button>
+   {m.publicUrl&&<button type="button" className="icon-button" aria-label={tr('detail.shareLink')} title={tr('detail.copyLink')} onClick={shareLink}><Share2 aria-hidden="true"/></button>}
+   <button type="button" className="icon-button" aria-label={tr('common.refresh')} title={tr('common.refresh')} disabled={session.loading} onClick={p.onRefresh}><RefreshCw aria-hidden="true"/></button>
    <div className="library-menu-wrap detail-menu-wrap" ref={detailMenuRef}>
-    <button ref={detailMenuBtn} type="button" className="icon-button" aria-label="Tùy chọn truyện" title="Tùy chọn truyện" aria-haspopup="menu" aria-expanded={detailMenuOpen} onClick={()=>setDetailMenuOpen(v=>!v)}><MoreVertical aria-hidden="true"/></button>
-    {detailMenuOpen&&<div className="library-menu-popover detail-overflow-menu" role="menu" aria-label="Tùy chọn truyện" onKeyDown={e=>{
+    <button ref={detailMenuBtn} type="button" className="icon-button" aria-label={tr('detail.optionsTitle')} title={tr('detail.optionsTitle')} aria-haspopup="menu" aria-expanded={detailMenuOpen} onClick={()=>setDetailMenuOpen(v=>!v)}><MoreVertical aria-hidden="true"/></button>
+    {detailMenuOpen&&<div className="library-menu-popover detail-overflow-menu" role="menu" aria-label={tr('detail.optionsTitle')} onKeyDown={e=>{
      if(!['ArrowDown','ArrowUp','Home','End'].includes(e.key))return;
      const items=Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role=menuitem]:not(:disabled)'));
      const idx=items.indexOf(document.activeElement as HTMLButtonElement);
      const next=e.key==='Home'?0:e.key==='End'?items.length-1:(idx+items.length+(e.key==='ArrowDown'?1:-1))%items.length;
      e.preventDefault();items[next]?.focus();
     }}>
-     <button type="button" role="menuitem" onClick={openEdit}><Pencil size={16} aria-hidden="true"/>Chỉnh sửa</button>
-     <button type="button" role="menuitem" onClick={()=>{setDetailMenuOpen(false);if(p.onFindSimilar)p.onFindSimilar(m.title);else triggerDiscovery('related');}}><Layers size={16} aria-hidden="true"/>Tìm truyện giống nhau</button>
-     <button type="button" role="menuitem" onClick={()=>triggerDiscovery('replace')}><ArrowLeftRight size={16} aria-hidden="true"/>Thay thế nguồn</button>
-     <button type="button" role="menuitem" disabled={!m.publicUrl} onClick={()=>{setDetailMenuOpen(false);void run(()=>api.openWeb(m.publicUrl));}}><ExternalLink size={16} aria-hidden="true"/>Mở trên trình duyệt</button>
-     <button type="button" role="menuitem" onClick={createShortcut}><Link2 size={16} aria-hidden="true"/>Tạo lối tắt</button>
-     {p.favouriteCategoryIds.length>0&&<button type="button" role="menuitem" disabled={busy} onClick={()=>{setDetailMenuOpen(false);removeFavourite();}}><HeartOff size={16} aria-hidden="true"/>Xóa khỏi yêu thích</button>}
-     <button type="button" role="menuitem" onClick={()=>{setDetailMenuOpen(false);void run(p.onNotInterested);}}><EyeOff size={16} aria-hidden="true"/>Không quan tâm</button>
+     <button type="button" role="menuitem" onClick={openEdit}><Pencil size={16} aria-hidden="true"/>{tr('detail.edit')}</button>
+     <button type="button" role="menuitem" onClick={()=>{setDetailMenuOpen(false);if(p.onFindSimilar)p.onFindSimilar(m.title);else triggerDiscovery('related');}}><Layers size={16} aria-hidden="true"/>{tr('detail.findSimilar')}</button>
+     <button type="button" role="menuitem" onClick={()=>triggerDiscovery('replace')}><ArrowLeftRight size={16} aria-hidden="true"/>{tr('migrate.title')}</button>
+     <button type="button" role="menuitem" disabled={!m.publicUrl} onClick={()=>{setDetailMenuOpen(false);void run(()=>api.openWeb(m.publicUrl));}}><ExternalLink size={16} aria-hidden="true"/>{tr('detail.openInBrowser')}</button>
+     <button type="button" role="menuitem" onClick={createShortcut}><Link2 size={16} aria-hidden="true"/>{tr('detail.createShortcut')}</button>
+     {p.favouriteCategoryIds.length>0&&<button type="button" role="menuitem" disabled={busy} onClick={()=>{setDetailMenuOpen(false);removeFavourite();}}><HeartOff size={16} aria-hidden="true"/>{tr('detail.removeFavourite')}</button>}
+     <button type="button" role="menuitem" onClick={()=>{setDetailMenuOpen(false);void run(p.onNotInterested);}}><EyeOff size={16} aria-hidden="true"/>{tr('detail.notInterested')}</button>
     </div>}
    </div>
   </div>
@@ -412,62 +417,62 @@ export const MangaDetailView=memo(function MangaDetailView(p:Props){
    </div>
   </div>
  </div>
- {editOpen&&<section className="section-panel settings-fields detail-edit-panel" aria-label="Chỉnh sửa thông tin truyện">
-  <h2>Chỉnh sửa thông tin</h2>
+ {editOpen&&<section className="section-panel settings-fields detail-edit-panel" aria-label={tr('detail.editTitle')}>
+  <h2>{tr('detail.editTitle')}</h2>
   <form className="settings-fields" onSubmit={e=>{
    e.preventDefault();
    void run(async()=>{
     const nextTitle=editTitle.trim()&&editTitle.trim()!==session.seed.title?editTitle.trim():null;
     await p.onSaveOverride(nextTitle,editCover.trim()||null,editRating||null);
     setEditOpen(false);
-    N('Đã lưu chỉnh sửa cục bộ.');
+    N(tr('detail.localOverrideSaved'));
    });
   }}>
-   <label>Tên hiển thị<input aria-label="Tên hiển thị" maxLength={300} value={editTitle} onChange={e=>setEditTitle(e.target.value)}/></label>
-   <label>Ảnh bìa tùy chỉnh (URL)<input aria-label="Ảnh bìa tùy chỉnh" maxLength={2048} placeholder="Mặc định theo nguồn" value={editCover} onChange={e=>setEditCover(e.target.value)}/></label>
-   <label>Mức nội dung<select aria-label="Mức nội dung" value={editRating} onChange={e=>setEditRating(e.target.value)}>
-    <option value="">Mặc định theo nguồn</option>
-    <option value="SAFE">Mọi lứa tuổi</option>
-    <option value="SUGGESTIVE">Gợi cảm</option>
+   <label>{tr('detail.displayName')}<input aria-label={tr('detail.displayName')} maxLength={300} value={editTitle} onChange={e=>setEditTitle(e.target.value)}/></label>
+   <label>{tr('detail.customCoverUrl')}<input aria-label={tr('detail.customCoverUrl')} maxLength={2048} placeholder={tr('detail.defaultBySource')} value={editCover} onChange={e=>setEditCover(e.target.value)}/></label>
+   <label>{tr('detail.contentRating')}<select aria-label={tr('detail.contentRating')} value={editRating} onChange={e=>setEditRating(e.target.value)}>
+    <option value="">{tr('detail.defaultBySource')}</option>
+    <option value="SAFE">{filterLabel('SAFE')}</option>
+    <option value="SUGGESTIVE">{filterLabel('SUGGESTIVE')}</option>
     <option value="ADULT">18+</option>
    </select></label>
    <div className="toolbar">
-    <button type="submit" className="primary" disabled={busy}>Lưu</button>
-    <button type="button" disabled={busy||!override} onClick={()=>void run(async()=>{await p.onSaveOverride(null,null,null);setEditOpen(false);N('Đã đặt về mặc định của nguồn.');})}>Đặt về mặc định</button>
-    <button type="button" onClick={()=>setEditOpen(false)}>Hủy</button>
+    <button type="submit" className="primary" disabled={busy}>{tr('common.save')}</button>
+    <button type="button" disabled={busy||!override} onClick={()=>void run(async()=>{await p.onSaveOverride(null,null,null);setEditOpen(false);N(tr('detail.localOverrideReset'));})}>{tr('detail.resetDefault')}</button>
+    <button type="button" onClick={()=>setEditOpen(false)}>{tr('common.cancel')}</button>
    </div>
   </form>
  </section>}
- {manager&&<section className="section-panel" aria-label="Danh mục"><div className="toolbar">{p.categories.map(c=><label key={c.category_id}><input type="checkbox" disabled={busy} checked={p.favouriteCategoryIds.includes(c.category_id)} onChange={e=>{const ids=p.favouriteCategoryIds.filter(i=>i!==c.category_id);if(e.target.checked)ids.push(c.category_id);void run(()=>p.onSetCategories(ids));}}/> {c.title}</label>)}</div><form className="toolbar" onSubmit={e=>{e.preventDefault();void run(async()=>{await p.onCreateCategory(title);T('');});}}><input aria-label="Tên danh mục mới" placeholder="Tên danh mục mới" value={title} onChange={e=>T(e.target.value)} maxLength={80}/><button disabled={busy||!title.trim()}>Tạo danh mục</button>{p.favouriteCategoryIds.length>0&&<button type="button" disabled={busy} onClick={removeFavourite}><HeartOff size={15} aria-hidden="true"/>Xóa khỏi yêu thích</button>}</form></section>}
+ {manager&&<section className="section-panel" aria-label={tr('detail.categoriesAria')}><div className="toolbar">{p.categories.map(c=><label key={c.category_id}><input type="checkbox" disabled={busy} checked={p.favouriteCategoryIds.includes(c.category_id)} onChange={e=>{const ids=p.favouriteCategoryIds.filter(i=>i!==c.category_id);if(e.target.checked)ids.push(c.category_id);void run(()=>p.onSetCategories(ids));}}/> {c.title}</label>)}</div><form className="toolbar" onSubmit={e=>{e.preventDefault();void run(async()=>{await p.onCreateCategory(title);T('');});}}><input aria-label={tr('detail.newCategoryPlaceholder')} placeholder={tr('detail.newCategoryPlaceholder')} value={title} onChange={e=>T(e.target.value)} maxLength={80}/><button disabled={busy||!title.trim()}>{tr('detail.createCategory')}</button>{p.favouriteCategoryIds.length>0&&<button type="button" disabled={busy} onClick={removeFavourite}><HeartOff size={15} aria-hidden="true"/>{tr('detail.removeFavourite')}</button>}</form></section>}
  <dl className="detail-info-card">
-  <dt>Nguồn</dt>
-  <dd className="detail-source-chip"><SourceFavicon source={m.source} title={sourceLabel} size="sm"/><button type="button" className="detail-link detail-source-name" title={`Mở nguồn ${sourceLabel}`} data-source-link={m.source} onClick={()=>p.onOpenSource(m.source)}>{sourceLabel}</button></dd>
-  <dt>Tác giả</dt>
-  <dd className="detail-authors">{authors.length?authors.map(a=><button key={a} type="button" className="detail-link" title={`Tìm theo tên: ${a}`} onClick={()=>p.onOpenAuthor(m.source,a)}>{a}</button>):<span className="detail-accent-muted">Đang cập nhật</span>}</dd>
-  {!!p.locale?.trim()&&<><dt>Bản dịch</dt><dd className="detail-translation"><LanguageFlag locale={p.locale}/><span>{langLabel(p.locale)}</span></dd></>}
-  <dt>Đánh giá</dt>
-  <dd aria-label={ratingValue!==undefined?`Đánh giá ${Math.round(ratingValue*100)}%`:'Chưa có đánh giá'} title={ratingValue!==undefined?`${Math.round(ratingValue*100)}%`:'Chưa có đánh giá'}>
+  <dt>{tr('detail.sourceLabel')}</dt>
+  <dd className="detail-source-chip"><SourceFavicon source={m.source} title={sourceLabel} size="sm"/><button type="button" className="detail-link detail-source-name" title={tr('detail.openSourceTitle',{source:sourceLabel})} data-source-link={m.source} onClick={()=>p.onOpenSource(m.source)}>{sourceLabel}</button></dd>
+  <dt>{tr('detail.authorLabel')}</dt>
+  <dd className="detail-authors">{authors.length?authors.map(a=><button key={a} type="button" className="detail-link" title={tr('detail.findByAuthorTitle',{author:a})} onClick={()=>p.onOpenAuthor(m.source,a)}>{a}</button>):<span className="detail-accent-muted">{tr('detail.updating')}</span>}</dd>
+  {!!p.locale?.trim()&&<><dt>{tr('detail.translationLabel')}</dt><dd className="detail-translation"><LanguageFlag locale={p.locale}/><span>{langLabel(p.locale)}</span></dd></>}
+  <dt>{tr('detail.ratingLabel')}</dt>
+  <dd aria-label={ratingValue!==undefined?tr('detail.ratingPercentAria',{percent:Math.round(ratingValue*100)}):tr('detail.unrated')} title={ratingValue!==undefined?`${Math.round(ratingValue*100)}%`:tr('detail.unrated')}>
    <span className="detail-stars" aria-hidden="true">{[1,2,3,4,5].map(n=><Star key={n} size={15} className={n<=filledStars?'filled':undefined}/>)}</span>
   </dd>
-  {m.state&&<><dt>Trạng thái</dt><dd>{filterLabel(m.state)}</dd></>}
-  {chapterTotal!==undefined&&<><dt>Số chương</dt><dd>{historyIndex>=0&&sorted.length?`Chương ${historyIndex+1} / ${sorted.length}`:`${chapterTotal} chương`}{chapterTotal>0?` (${formatReadingTime(chapterTotal)})`:''}</dd></>}
-  {historyProgress!==undefined&&<><dt>Tiến độ</dt><dd className="detail-reading-progress"><progress aria-label="Tiến độ toàn truyện" value={historyProgress} max={1}/><span className="detail-progress-pct">{Math.round(historyProgress*100)}%</span></dd></>}
+  {m.state&&<><dt>{tr('detail.statusLabel')}</dt><dd>{filterLabel(m.state)}</dd></>}
+  {chapterTotal!==undefined&&<><dt>{tr('detail.chaptersLabel')}</dt><dd>{historyIndex>=0&&sorted.length?tr('detail.chapterProgress',{current:historyIndex+1,total:sorted.length}):tr('detail.chaptersCountText',{count:chapterTotal})}{chapterTotal>0?` (${formatReadingTime(chapterTotal,{hour:tr('time.hourUnit'),minute:tr('time.minuteUnit')})})`:''}</dd></>}
+  {historyProgress!==undefined&&<><dt>{tr('detail.progressLabel')}</dt><dd className="detail-reading-progress"><progress aria-label={tr('detail.overallProgressAria')} value={historyProgress} max={1}/><span className="detail-progress-pct">{Math.round(historyProgress*100)}%</span></dd></>}
  </dl>
  <section className="detail-desc" aria-label={tr('detail.description')}>
   <h2>{tr('detail.description')}</h2>
   {session.loading&&!desc.length?<p className="muted">{tr('common.loading')}</p>:desc.length?<>
    <div className={!expanded&&longDesc?'detail-desc-clamped':undefined}>{(expanded?desc:desc.slice(0,4)).map((text,i)=><p key={i}>{text}</p>)}</div>
    {longDesc&&<button type="button" className="detail-link detail-desc-more" onClick={()=>E(!expanded)}>{expanded?tr('detail.less'):tr('detail.more')}</button>}
-  </>:<p className="muted">Chưa có mô tả</p>}
-  {!!tags.length&&<div className="toolbar detail-tags" aria-label="Thể loại">{tags.map(t=><button type="button" className="chip chip-action" data-tag-key={t.key} key={JSON.stringify([t.key,t.title])} disabled={!t.key} title={!t.key?'Nguồn chưa hỗ trợ lọc thể loại này':undefined} onClick={()=>p.onOpenTag(m.source,t)}>{t.title}</button>)}</div>}
+  </>:<p className="muted">{tr('detail.noDescription')}</p>}
+  {!!tags.length&&<div className="toolbar detail-tags" aria-label={tr('detail.genresAria')}>{tags.map(t=><button type="button" className="chip chip-action" data-tag-key={t.key} key={JSON.stringify([t.key,t.title])} disabled={!t.key} title={!t.key?tr('detail.tagsUnsupportedHint'):undefined} onClick={()=>p.onOpenTag(m.source,t)}>{t.title}</button>)}</div>}
  </section>
  <div ref={discovery}>
   <DiscoveryShelf active={p.active} manga={m} sourceTitle={sourceLabel} sourceTitles={p.sourceTitles} handle={d?.mangaHandle} detailLoaded={!!d} chapterCounts={p.chapterCounts} referenceChapters={chapterTotal} locale={p.locale} sources={p.sources} dismissedKeys={p.dismissedKeys} showChaptersBadge={p.showChaptersBadge} triggerRequest={discoveryTrigger} onOpen={p.onOpenCandidate} onReplace={p.onReplaceSource}/>
  </div>
  </section>
  {portrait&&<div className="detail-sheet-scrim" data-open={modal?'true':'false'} aria-hidden="true" onClick={()=>{if(modal){setDrawer(false);handle.current?.focus();}}}/>}
- <section ref={sheet} className="detail-chapters-card" aria-label="Danh sách chương" role={modal?'dialog':undefined} aria-modal={modal||undefined}>
- {portrait&&<button ref={handle} type="button" className="detail-sheet-handle" aria-label="Danh sách chương" title={d?`Danh sách chương (${all.length})`:'Danh sách chương'} aria-expanded={modal} aria-controls={sheetId}
+ <section ref={sheet} className="detail-chapters-card" aria-label={tr('detail.chapterListAria')} role={modal?'dialog':undefined} aria-modal={modal||undefined}>
+ {portrait&&<button ref={handle} type="button" className="detail-sheet-handle" aria-label={tr('detail.chapterListAria')} title={d?tr('detail.chapterDrawerTitle',{count:all.length}):tr('detail.chapterListAria')} aria-expanded={modal} aria-controls={sheetId}
    onPointerDown={e=>{suppressClick.current=false;if(e.isPrimary&&e.button===0){const now=performance.now();swipe.current={id:e.pointerId,startY:e.clientY,lastY:e.clientY,lastT:now,vy:0,moved:false};try{e.currentTarget.setPointerCapture(e.pointerId);}catch{}}}}
    onPointerMove={moveSwipe}
    onPointerUp={e=>finishSwipe(e,false)}
@@ -477,41 +482,41 @@ export const MangaDetailView=memo(function MangaDetailView(p:Props){
    <span className="detail-drag-pill"/>
  </button>}
  <header ref={dockHeaderRef} className="chapters-header">
-  <div className="chapter-tabs" role="toolbar" aria-label="Chế độ xem chương">
-   <button type="button" className="icon-button" aria-label="Dạng danh sách" title="Danh sách chương" aria-pressed={!grid&&!onlyBookmarked} onClick={()=>selectChapterTab(false,false)}><List aria-hidden="true"/></button>
-   <button type="button" className="icon-button" aria-label="Dạng lưới" title="Lưới chương" aria-pressed={grid&&!onlyBookmarked} onClick={()=>selectChapterTab(true,false)}><LayoutGrid aria-hidden="true"/></button>
-   <button type="button" className="icon-button" aria-label="Lọc dấu trang" title="Chương đã đánh dấu" aria-pressed={onlyBookmarked} onClick={()=>selectChapterTab(grid,!onlyBookmarked)}><Bookmark aria-hidden="true"/></button>
+  <div className="chapter-tabs" role="toolbar" aria-label={tr('detail.chapterModeAria')}>
+   <button type="button" className="icon-button" aria-label={tr('detail.chapterListMode')} title={tr('detail.chapterListAria')} aria-pressed={!grid&&!onlyBookmarked} onClick={()=>selectChapterTab(false,false)}><List aria-hidden="true"/></button>
+   <button type="button" className="icon-button" aria-label={tr('detail.chapterGridMode')} title={tr('detail.chapterGridTitle')} aria-pressed={grid&&!onlyBookmarked} onClick={()=>selectChapterTab(true,false)}><LayoutGrid aria-hidden="true"/></button>
+   <button type="button" className="icon-button" aria-label={tr('detail.bookmarkFilterAria')} title={tr('detail.bookmarkFilterTitle')} aria-pressed={onlyBookmarked} onClick={()=>selectChapterTab(grid,!onlyBookmarked)}><Bookmark aria-hidden="true"/></button>
   </div>
   <div className="chapters-header-end">
    <div className="library-menu-wrap read-menu-wrap" ref={readMenuRef}>
     <div className="split-cta">
      <button disabled={!first||!d} className="split-cta-main" onClick={()=>first&&open(first.c)}>{match?`${tr('detail.continue')} · ${match.c.number??match.i+1}`:tr('detail.read')}</button>
-     <button ref={readMenuBtn} disabled={!first||!d} className="split-cta-menu" aria-label="Tùy chọn đọc" title="Tùy chọn đọc" aria-haspopup="menu" aria-expanded={readMenuOpen} onClick={()=>setReadMenuOpen(v=>!v)}><ChevronDown aria-hidden="true"/></button>
+     <button ref={readMenuBtn} disabled={!first||!d} className="split-cta-menu" aria-label={tr('detail.readOptionsAria')} title={tr('detail.readOptionsAria')} aria-haspopup="menu" aria-expanded={readMenuOpen} onClick={()=>setReadMenuOpen(v=>!v)}><ChevronDown aria-hidden="true"/></button>
     </div>
-    {readMenuOpen&&<div className="library-menu-popover detail-read-menu" role="menu" aria-label="Tùy chọn đọc" onKeyDown={e=>{
+    {readMenuOpen&&<div className="library-menu-popover detail-read-menu" role="menu" aria-label={tr('detail.readOptionsAria')} onKeyDown={e=>{
      if(!['ArrowDown','ArrowUp','Home','End'].includes(e.key))return;
      const items=Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role=menuitem]:not(:disabled)'));
      const idx=items.indexOf(document.activeElement as HTMLButtonElement);
      const next=e.key==='Home'?0:e.key==='End'?items.length-1:(idx+items.length+(e.key==='ArrowDown'?1:-1))%items.length;
      e.preventDefault();items[next]?.focus();
     }}>
-     <button type="button" role="menuitem" disabled={!first||!d} onClick={()=>first&&open(first.c,true)}><Eye size={16} aria-hidden="true"/>Đọc ẩn danh</button>
-     {p.historyResume&&p.onRemoveHistory&&<button type="button" role="menuitem" onClick={()=>{setReadMenuOpen(false);void run(p.onRemoveHistory!);}}><Trash2 size={16} aria-hidden="true"/>Xóa khỏi lịch sử</button>}
-     <button type="button" role="menuitem" onClick={()=>{setReadMenuOpen(false);if(portrait)setDrawer(true);showMenu(v=>!v);}}><ArrowUpDown size={16} aria-hidden="true"/>Chọn nhánh &amp; lọc chương</button>
+     <button type="button" role="menuitem" disabled={!first||!d} onClick={()=>first&&open(first.c,true)}><Eye size={16} aria-hidden="true"/>{tr('detail.readIncognito')}</button>
+     {p.historyResume&&p.onRemoveHistory&&<button type="button" role="menuitem" onClick={()=>{setReadMenuOpen(false);void run(p.onRemoveHistory!);}}><Trash2 size={16} aria-hidden="true"/>{tr('detail.removeFromHistory')}</button>}
+     <button type="button" role="menuitem" onClick={()=>{setReadMenuOpen(false);if(portrait)setDrawer(true);showMenu(v=>!v);}}><ArrowUpDown size={16} aria-hidden="true"/>{tr('detail.branchAndFilter')}</button>
     </div>}
    </div>
    {(modal||!portrait)&&<div className="chapter-tools">
-    <button type="button" className="icon-button" aria-label="Tìm chương" title="Tìm chương" aria-expanded={search} onClick={()=>{showSearch(!search);if(search)Q('');}}><Search aria-hidden="true"/></button>
-    <button type="button" className="icon-button" aria-label="Tùy chọn danh sách chương" title="Đảo thứ tự" aria-pressed={p.chaptersReverse} onClick={p.onToggleReverse}><ArrowUpDown aria-hidden="true"/></button>
+    <button type="button" className="icon-button" aria-label={tr('reader.searchChapter')} title={tr('reader.searchChapter')} aria-expanded={search} onClick={()=>{showSearch(!search);if(search)Q('');}}><Search aria-hidden="true"/></button>
+    <button type="button" className="icon-button" aria-label={tr('detail.sortOptionsAria')} title={tr('detail.reverseSort')} aria-pressed={p.chaptersReverse} onClick={p.onToggleReverse}><ArrowUpDown aria-hidden="true"/></button>
    </div>}
   </div>
  </header>
  <div id={sheetId} className="detail-chapter-content" inert={portrait&&!modal?true:undefined} aria-hidden={portrait&&!modal?'true':undefined} data-collapsed={portrait&&!modal?'true':undefined}>
- {(menu||search)&&<div className="chapter-fields">{search&&<input autoFocus aria-label="Tìm chương" placeholder="Tên hoặc số chương" value={query} onChange={e=>Q(e.target.value)}/>}{menu&&<>{branches.length>1&&<select aria-label="Nhánh" value={branch===null?'all':`branch:${branch}`} onChange={e=>B(e.target.value==='all'?null:e.target.value.slice(7))}><option value="all">Mọi nhánh</option>{branches.map(b=><option key={b} value={`branch:${b}`}>{b||'Nhánh mặc định'}</option>)}</select>}<select aria-label="Trạng thái đọc" value={readFilter} onChange={e=>setReadFilter(e.target.value)}><option value="all">Mọi trạng thái</option><option value="unread">Chưa đọc</option><option value="read">Đã đọc</option></select><button onClick={p.onToggleReverse}>{p.chaptersReverse?'Cũ trước':'Mới trước'}</button></>}</div>}
- <div ref={chaptersBodyRef} className="chapters-body" tabIndex={0}><h2>Các chương{d?` (${found.length===all.length?all.length:`${found.length} / ${all.length}`})`:''}</h2>
- {session.loading&&<div role="status" className="chapter-loading"><span>Đang tải chương…</span>{[0,1,2,3].map(i=><div key={i} aria-hidden="true" className="chapter-skeleton"/>)}</div>}
- {session.error&&<div className="error" role="alert">{session.error} <div className="toolbar"><button onClick={p.onRetry}>Thử lại</button>{isVerificationError(session.error)&&<VerifyHandoffButton url={m.publicUrl||session.seed.publicUrl} source={m.source}/> }<button onClick={()=>triggerDiscovery('replace')}>Thay thế nguồn</button></div></div>}
- {d&&<>{activeRange.start>0&&<div ref={topSentinelRef} className="chapter-window-sentinel" aria-hidden="true"/>}<div className={grid?'chapter-grid':'chapter-list'}>{visibleFound.map(({c})=>{const isCur=c.id===match?.c.id;return <ChapterRow key={c.chapterHandle} chapter={c} status={statuses.get(c.id)} isCurrent={isCur} isBookmarked={p.bookmarkedChapters.has(c.id)} onOpen={handleOpenChapter} rowRef={isCur?currentRowRef:undefined}/>;})}</div>{activeRange.end<found.length&&<div ref={bottomSentinelRef} className="chapter-window-sentinel" aria-hidden="true"/>}{!found.length&&<p className="chapter-empty">{onlyBookmarked?'Chưa có chương được đánh dấu.':'Không có chương phù hợp.'}</p>}</>}
+ {(menu||search)&&<div className="chapter-fields">{search&&<input autoFocus aria-label={tr('reader.searchChapter')} placeholder={tr('detail.searchChapterPlaceholder')} value={query} onChange={e=>Q(e.target.value)}/>}{menu&&<>{branches.length>1&&<select aria-label={tr('detail.branchAria')} value={branch===null?'all':`branch:${branch}`} onChange={e=>B(e.target.value==='all'?null:e.target.value.slice(7))}><option value="all">{tr('detail.allBranches')}</option>{branches.map(b=><option key={b} value={`branch:${b}`}>{b||tr('detail.defaultBranch')}</option>)}</select>}<select aria-label={tr('detail.readStatusAria')} value={readFilter} onChange={e=>setReadFilter(e.target.value)}><option value="all">{tr('detail.allReadStates')}</option><option value="unread">{tr('detail.unreadOnly')}</option><option value="read">{tr('detail.readOnly')}</option></select><button onClick={p.onToggleReverse}>{p.chaptersReverse?tr('detail.oldestFirst'):tr('detail.newestFirst')}</button></>}</div>}
+ <div ref={chaptersBodyRef} className="chapters-body" tabIndex={0}><h2>{tr('detail.chaptersHeading')}{d?` (${found.length===all.length?all.length:`${found.length} / ${all.length}`})`:''}</h2>
+ {session.loading&&<div role="status" className="chapter-loading"><span>{tr('detail.loadingChapters')}</span>{[0,1,2,3].map(i=><div key={i} aria-hidden="true" className="chapter-skeleton"/>)}</div>}
+ {session.error&&<div className="error" role="alert">{session.error} <div className="toolbar"><button onClick={p.onRetry}>{tr('common.retry')}</button>{isVerificationError(session.error)&&<VerifyHandoffButton url={m.publicUrl||session.seed.publicUrl} source={m.source}/> }<button onClick={()=>triggerDiscovery('replace')}>{tr('migrate.title')}</button></div></div>}
+ {d&&<>{activeRange.start>0&&<div ref={topSentinelRef} className="chapter-window-sentinel" aria-hidden="true"/>}<div className={grid?'chapter-grid':'chapter-list'}>{visibleFound.map(({c})=>{const isCur=c.id===match?.c.id;return <ChapterRow key={c.chapterHandle} chapter={c} status={statuses.get(c.id)} isCurrent={isCur} isBookmarked={p.bookmarkedChapters.has(c.id)} onOpen={handleOpenChapter} rowRef={isCur?currentRowRef:undefined}/>;})}</div>{activeRange.end<found.length&&<div ref={bottomSentinelRef} className="chapter-window-sentinel" aria-hidden="true"/>}{!found.length&&<p className="chapter-empty">{onlyBookmarked?tr('detail.emptyBookmarkedChapters'):tr('detail.emptyMatchingChapters')}</p>}</>}
  </div></div></section></article>;
 },(prev,next)=>{
  if(!prev.active&&!next.active&&prev.session===next.session)return true;

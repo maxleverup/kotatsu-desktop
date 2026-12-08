@@ -568,7 +568,7 @@ export function App(){
   if(!settings.track_history)return;
   writes.current=writes.current.then(()=>api.saveHistoryProgress(manga,chapterId,page,percent,count,scroll)).then(()=>reload()).then(()=>{
    if(liveProgress.current.get(key)===resume)liveProgress.current.delete(key);
-  }).catch(e=>report(`Không lưu được vị trí đọc: ${e}`));
+  }).catch(e=>report(translate(settingsRef.current.app_language,'toast.saveProgressErr',{error:String(e)})));
  },[reload,report,settings.track_history]);
  const cancelResume=useCallback(()=>{
   resumeTokenRef.current++;
@@ -610,7 +610,7 @@ export function App(){
   const all=(data.chapters??[]).map((c,i)=>({c,i}));
   const sorted=[...all].sort((a,b)=>(a.c.number??Infinity)-(b.c.number??Infinity)||a.i-b.i);
   const match=sorted.find(row=>row.c.id===resume.chapterId)??sorted[0];
-  if(!match)throw new Error('Truyện chưa có danh sách chương.');
+  if(!match)throw new Error(translate(settingsRef.current.app_language,'toast.noChaptersErr'));
   const chapters=sorted.map(row=>row.c).filter(c=>(c.branch??'')===(match.c.branch??''));
   const chapterIndex=Math.max(0,chapters.indexOf(match.c));
   const keep=match.c.id===resume.chapterId;
@@ -658,7 +658,7 @@ export function App(){
    }catch(err){
     if(resumeTokenRef.current!==token)return;
     setResumingTarget(undefined);
-    N({text:`Không mở thẳng được vị trí đọc dở: ${err}`});
+    N({text:translate(settingsRef.current.app_language,'toast.resumeOpenErr',{error:String(err)})});
     openDetail(baseSeed,resume);
    }finally{
     if(resumeTokenRef.current===token){resumingRef.current=false;setResuming(false);}
@@ -670,13 +670,13 @@ export function App(){
   const shownTitle=mangaOverrides[`${m.source}:${m.id}`]?.title||m.title;
   const next=await api.setDismissedManga(m.source,m.id,shownTitle,true);
   setDismissed(next);
-  N({text:`Đã ẩn "${shownTitle}" khỏi gợi ý.`,undo:{label:'Hoàn tác',run:async()=>{setDismissed(await api.setDismissedManga(m.source,m.id,shownTitle,false));}}});
+  N({text:translate(settingsRef.current.app_language,'toast.dismissedManga',{title:shownTitle}),undo:{label:translate(settingsRef.current.app_language,'toast.undo'),run:async()=>{setDismissed(await api.setDismissedManga(m.source,m.id,shownTitle,false));}}});
  },[mangaOverrides]);
  const clearAllDismissed=useCallback(async()=>{
   const snapshot=[...dismissed];
   for(const row of snapshot){await api.setDismissedManga(row.source,row.mangaId,row.title,false);}
   setDismissed([]);
-  N({text:'Đã khôi phục tất cả truyện đã ẩn.'});
+  N({text:translate(settingsRef.current.app_language,'toast.restoredDismissed')});
  },[dismissed]);
  const openSourcesTab=useCallback(()=>select('sources'),[select]);
  const openOnboardingModal=useCallback(()=>setOnboardingManualOpen(true),[]);
@@ -735,7 +735,7 @@ export function App(){
   const next=await api.setDismissedManga(view.seed.source,view.seed.id,shownTitle,true);
   setDismissed(next);
   close();
-  N({text:`Đã ẩn "${shownTitle}" khỏi gợi ý.`,undo:{label:'Hoàn tác',run:async()=>{setDismissed(await api.setDismissedManga(view.seed.source,view.seed.id,shownTitle,false));}}});
+  N({text:translate(settingsRef.current.app_language,'toast.dismissedManga',{title:shownTitle}),undo:{label:translate(settingsRef.current.app_language,'toast.undo'),run:async()=>{setDismissed(await api.setDismissedManga(view.seed.source,view.seed.id,shownTitle,false));}}});
  },[close]);
  const setCategoriesFromDetail=useCallback(async(view:DetailSession,ids:string[])=>{
   const merged={...view.seed,...(view.detail??{}),id:view.seed.id,coverUrl:view.detail?.coverUrl||view.seed.coverUrl,largeCoverUrl:view.detail?.largeCoverUrl||view.seed.largeCoverUrl};
@@ -749,7 +749,7 @@ export function App(){
  const removeHistoryFromDetail=useCallback(async(mangaId:string)=>{
   await api.removeHistoryItem(mangaId);
   await reload();
-  N({text:'Đã xóa khỏi lịch sử.'});
+  N({text:translate(settingsRef.current.app_language,'toast.removedHistory')});
  },[reload]);
  const openReaderFromDetail=useCallback((view:DetailSession,manga:MangaDetail,chapterIndex:number,initialPage:number,initialScroll:number,bookmarkStart:boolean,incognito?:boolean)=>{
   if(bookmarkStart)usedBookmarks.current.add(view.viewId);
@@ -792,7 +792,7 @@ export function App(){
      view={view}
      hidden={view!==detail||globalSearchOnTop}
      active={view===detail&&!globalSearchOnTop&&!reader&&!resumingTarget}
-     previousTitle={globalSearch&&i===globalSearch.parentDetailDepth?'Tìm kiếm tổng hợp':nav.parents[i-1]?.seed.title}
+     previousTitle={globalSearch&&i===globalSearch.parentDetailDepth?ui('sources.globalSearch'):nav.parents[i-1]?.seed.title}
      chapterCounts={chapterCounts}
      sourceMeta={srcMeta}
      sourceTitleMap={sourceTitleMap}
@@ -838,7 +838,7 @@ export function App(){
    </div>
   </section>}
   {reader&&<ReaderView key={reader.sessionId} session={reader} settings={settings} readChapterIds={new Set(readChapters[mangaReadKey(reader.seed.source,reader.seed.id)]??[])} onChapterCompleted={markCompleted} bookmarkedKeys={new Set(marks.map(b=>`${b.chapter_id}:${b.page}`))} onUpdateSettings={update} onToggleBookmark={async(c,i,id,percent,scroll)=>{const result=await api.toggleBookmark(reader.seed,c,i,id,scroll,percent);await reload();return result;}} onSaveProgress={saveProgress} onChangeChapter={(chapterIndex,initialPage)=>R({...reader,sessionId:++nextReader.current,chapterIndex,initialPage,initialScroll:0,bookmarkStart:false})} onClose={()=>R(undefined)} onNotify={(text,undo)=>{N({text,undo});if(undo)void reload().catch(report);}}/>}
-  {notice&&<div role="status" className="toast toolbar"><span>{notice.text}</span>{notice.undo&&<button disabled={undoBusy} onClick={()=>{U(true);void notice.undo!.run().then(()=>reload()).then(()=>N({text:'Đã hoàn tác'}),report).finally(()=>U(false));}}>{notice.undo.label}</button>}<button disabled={undoBusy} onClick={()=>N(undefined)}>{ui('common.close')}</button></div>}
+  {notice&&<div role="status" className="toast toolbar"><span>{notice.text}</span>{notice.undo&&<button disabled={undoBusy} onClick={()=>{U(true);void notice.undo!.run().then(()=>reload()).then(()=>N({text:translate(settingsRef.current.app_language,'toast.undone')}),report).finally(()=>U(false));}}>{notice.undo.label}</button>}<button disabled={undoBusy} onClick={()=>N(undefined)}>{ui('common.close')}</button></div>}
   <OnboardingModal open={showOnboarding} isFirstRun={!settings.onboarding_completed&&!onboardingManualOpen} sources={sources} initialAppLang={settings.app_language} initialSourceLangs={settings.source_languages} initialEnabledSources={initialEnabledList} onPreviewLanguage={previewLanguage} onComplete={completeOnboarding} onSkip={skipOnboarding}/>
   <UpdateModal open={updateModalOpen} info={updateInfo} onClose={closeUpdateModal} onSkipVersion={skipUpdateVersion} onPortableSaved={handlePortableSaved}/>
  </div></I18nProvider>;

@@ -16,11 +16,17 @@ export function cleanDescription(raw?:string|null):string[] {
   const plain=raw.replace(/<(script|style|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,'').replace(/<\/?(?:p|div|li|br)\b[^>]*>/gi,'\n').replace(/<\/?[a-z][^>]*>/gi,'');
   return plain.split(/\n+/).map(v=>v.replace(/&(amp|lt|gt|quot|apos|nbsp|#39);/g,(_,k:string)=>({'amp':'&','lt':'<','gt':'>','quot':'"','apos':"'",'nbsp':' ','#39':"'"}[k]??'')).trim()).filter(Boolean);
 }
+export type HistoryDateGroupKey = 'today'|'yesterday'|'thisWeek'|'earlier';
 export function groupHistoryByDate<T extends {updated_at?:number}>(rows:T[],now=Date.now()) {
   const day=new Date(now);day.setHours(0,0,0,0);
   const yesterday=new Date(day);yesterday.setDate(day.getDate()-1);
   const week=new Date(day);week.setDate(day.getDate()-((day.getDay()+6)%7));
-  const groups=[{title:'Hôm nay',items:[] as T[]},{title:'Hôm qua',items:[] as T[]},{title:'Tuần này',items:[] as T[]},{title:'Trước đó',items:[] as T[]}];
+  const groups=[
+   {key:'today' as HistoryDateGroupKey,title:'Hôm nay',items:[] as T[]},
+   {key:'yesterday' as HistoryDateGroupKey,title:'Hôm qua',items:[] as T[]},
+   {key:'thisWeek' as HistoryDateGroupKey,title:'Tuần này',items:[] as T[]},
+   {key:'earlier' as HistoryDateGroupKey,title:'Trước đó',items:[] as T[]},
+  ];
   for(const row of [...rows].sort((a,b)=>(b.updated_at??0)-(a.updated_at??0))){const t=row.updated_at??0;groups[t>=+day?0:t>=+yesterday?1:t>=+week?2:3].items.push(row);}
   return groups.filter(g=>g.items.length);
 }
@@ -119,12 +125,13 @@ export function calcMangaProgress(chapterIndex:number,chapterCount:number,pageIn
  return Math.max(0,Math.min(1,(chapterIndex+(pageIndex+1)/Math.max(1,pageCount))/Math.max(1,chapterCount)));
 }
 
-export function formatReadingTime(chaptersCount:number):string {
+export function formatReadingTime(chaptersCount:number,units?:{hour:string;minute:string}):string {
  if(!Number.isFinite(chaptersCount)||chaptersCount<=0)return '';
  const totalMinutes=Math.max(1,Math.round(chaptersCount*200/60));
  const hours=Math.floor(totalMinutes/60), minutes=totalMinutes%60;
- if(!hours)return `${minutes} phút`;
- return minutes?`${hours} giờ ${minutes} phút`:`${hours} giờ`;
+ const hr=units?.hour??'giờ', min=units?.minute??'phút';
+ if(!hours)return `${minutes} ${min}`;
+ return minutes?`${hours} ${hr} ${minutes} ${min}`:`${hours} ${hr}`;
 }
 
 export function sortAlternativesClient<T extends {matchScore:number;chaptersCount?:number;coverMatch?:boolean}>(
@@ -356,5 +363,85 @@ export class PagesCache<T> {
     });
     this.inFlight.set(handle, task);
     return task;
+  }
+}
+
+export type RelatedKeyInput = string | {
+  mangaHandle?: string;
+  source?: string;
+  url?: string;
+  title?: string;
+  locale?: string;
+  contentRating?: string;
+  excludeKeys?: readonly string[];
+};
+
+export function relatedCacheKey(payload: RelatedKeyInput): string {
+  if (typeof payload === 'string') return `h:${payload}`;
+  const src = payload.source ?? '';
+  const ident = (payload.url || payload.mangaHandle || payload.title || '').trim().toLowerCase();
+  const locale = (payload.locale ?? '').trim().toLowerCase();
+  const rating = (payload.contentRating ?? '').trim().toUpperCase();
+  return `${src}:${ident}:${locale}:${rating}`;
+}
+
+export function filterRelatedByExcludes<T extends { source: string; id: string }, R extends { items: T[] }>(
+  data: R,
+  excludeKeys?: readonly string[],
+): R {
+  if (!excludeKeys?.length || !data.items.length) return data;
+  const blocked = new Set(excludeKeys);
+  const items = data.items.filter((m) => !blocked.has(`${m.source}:${m.id}`));
+  return items.length === data.items.length ? data : { ...data, items };
+}
+
+/** Bounded LRU+TTL cache with in-flight coalescing for Detail Related Manga queries. */
+export class RelatedCache<R extends { items: { source: string; id: string }[] }> {
+  private cache = new Map<string, { data: R; expiresAt: number }>();
+  private inFlight = new Map<string, Promise<R>>();
+  private readonly ttlMs: number;
+  private readonly maxEntries: number;
+
+  constructor(options?: { ttlMs?: number; maxEntries?: number }) {
+    this.ttlMs = Math.max(1000, options?.ttlMs ?? 10 * 60 * 1000);
+    this.maxEntries = Math.max(1, options?.maxEntries ?? 80);
+  }
+
+  peek(payload: RelatedKeyInput, now = Date.now()): R | undefined {
+    const key = relatedCacheKey(payload);
+    const hit = this.cache.get(key);
+    if (!hit) return undefined;
+    if (hit.expiresAt <= now) {
+      this.cache.delete(key);
+      return undefined;
+    }
+    this.cache.delete(key);
+    this.cache.set(key, hit);
+    return filterRelatedByExcludes(hit.data, typeof payload === 'string' ? undefined : payload.excludeKeys);
+  }
+
+  getOrLoad(payload: RelatedKeyInput, loader: () => Promise<R>, now = Date.now()): Promise<R> {
+    const excludeKeys = typeof payload === 'string' ? undefined : payload.excludeKeys;
+    const cached = this.peek(payload, now);
+    if (cached) return Promise.resolve(cached);
+    const key = relatedCacheKey(payload);
+    const existing = this.inFlight.get(key);
+    if (existing) return existing.then((res) => filterRelatedByExcludes(res, excludeKeys));
+    const req = loader().then((res) => {
+      if (res.items.length > 0) {
+        this.cache.delete(key);
+        this.cache.set(key, { data: res, expiresAt: Date.now() + this.ttlMs });
+        while (this.cache.size > this.maxEntries) {
+          const oldest = this.cache.keys().next().value;
+          if (oldest === undefined) break;
+          this.cache.delete(oldest);
+        }
+      }
+      return res;
+    }).finally(() => {
+      if (this.inFlight.get(key) === req) this.inFlight.delete(key);
+    });
+    this.inFlight.set(key, req);
+    return req.then((res) => filterRelatedByExcludes(res, excludeKeys));
   }
 }

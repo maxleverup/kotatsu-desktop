@@ -34,8 +34,8 @@ const keycaps: Record<string,string> = {
   Equal:'=', Minus:'−', Escape:'Esc', Space:'Space', PageDown:'PgDn', PageUp:'PgUp',
   Backspace:'Backspace', Delete:'Del', Comma:',', Period:'.', Slash:'/', Backslash:'\\', Semicolon:';', Quote:"'", Backquote:'`',
 };
-export function formatShortcut(combo: string): string {
-  if (!combo) return 'Chưa gán';
+export function formatShortcut(combo: string, unassignedLabel = 'Chưa gán'): string {
+  if (!combo) return unassignedLabel;
   return combo.split('+').map(key => keycaps[key] ?? key.replace(/^(Key|Digit)/, '').replace(/^Numpad/, 'Num ')).join(' + ');
 }
 export function sanitizeShortcuts(raw: unknown): ReaderShortcuts {

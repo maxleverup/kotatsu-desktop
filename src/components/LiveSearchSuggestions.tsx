@@ -6,6 +6,7 @@ import type { Api, Source } from '../api';
 import { CoverImage } from './CoverImage';
 import { SourceFavicon } from './SourceFavicon';
 import { buildLocalSuggestions, loadRecentQueries, removeRecentQuery } from '../searchSuggestions';
+import { useI18n } from '../i18n';
 
 export function LiveSearchSuggestions({
   query,
@@ -32,6 +33,7 @@ export function LiveSearchSuggestions({
   onSubmitGlobal?: () => void;
   onClose: () => void;
 }) {
+  const { t, lang } = useI18n();
   const [remote, setRemote] = React.useState<MangaSeed[]>([]);
   const [loading, setLoading] = React.useState(false);
   const [recentQueries, setRecentQueries] = React.useState<string[]>(() => loadRecentQueries());
@@ -82,13 +84,13 @@ export function LiveSearchSuggestions({
   if (!open) return null;
 
   const { localManga, matchingSources, matchingTags } = buildLocalSuggestions(trimmed, localItems, sources);
-  const qNorm = trimmed.normalize('NFKC').toLocaleLowerCase('vi');
+  const qNorm = trimmed.normalize('NFKC').toLocaleLowerCase(lang);
   const remoteTags: { source: string; tag: TagItem }[] = [];
-  const seenTagNames = new Set(matchingTags.map((x) => x.tag.title.normalize('NFKC').toLocaleLowerCase('vi')));
+  const seenTagNames = new Set(matchingTags.map((x) => x.tag.title.normalize('NFKC').toLocaleLowerCase(lang)));
   if (qNorm) {
     for (const m of remote) {
       for (const t of m.tags ?? []) {
-        const tn = t.title?.normalize('NFKC').trim().toLocaleLowerCase('vi') ?? '';
+        const tn = t.title?.normalize('NFKC').trim().toLocaleLowerCase(lang) ?? '';
         if (t.key && tn && tn.includes(qNorm) && !seenTagNames.has(tn)) {
           seenTagNames.add(tn);
           remoteTags.push({ source: m.source, tag: t });
@@ -102,7 +104,7 @@ export function LiveSearchSuggestions({
   const localKeys = new Set(localManga.map((m) => `${m.source}:${m.id}`));
   const shelfItems = [...localManga, ...remote.filter((m) => !localKeys.has(`${m.source}:${m.id}`))].slice(0, 12);
   const filteredRecents = trimmed
-    ? recentQueries.filter((r) => r.toLocaleLowerCase('vi').includes(qNorm))
+    ? recentQueries.filter((r) => r.toLocaleLowerCase(lang).includes(qNorm))
     : recentQueries;
   const sourceTitle = (code: string) => sources.find((s) => s.name === code)?.title ?? code;
 
@@ -112,9 +114,9 @@ export function LiveSearchSuggestions({
     !!trimmed && !loading && shelfItems.length === 0 && matchingSources.length === 0 && allTags.length === 0 && filteredRecents.length === 0;
 
   return (
-    <div className="search-suggest-popover" role="listbox" aria-label="Gợi ý tìm kiếm">
+    <div className="search-suggest-popover" role="listbox" aria-label={t('suggest.listAria')}>
       {allTags.length > 0 && (
-        <div className="suggest-tags-row" aria-label="Thể loại gợi ý">
+        <div className="suggest-tags-row" aria-label={t('suggest.tagsAria')}>
           {allTags.map(({ source, tag }) => (
             <button
               key={`tag-${tag.key}-${tag.title}`}
@@ -135,8 +137,8 @@ export function LiveSearchSuggestions({
       {trimmed.length >= 1 && (loading || shelfItems.length > 0) && (
         <div className="suggest-section">
           <div className="suggest-heading">
-            <span>Gợi ý truyện</span>
-            {loading && <span className="suggest-spinner">Đang tìm…</span>}
+            <span>{t('suggest.mangaHeading')}</span>
+            {loading && <span className="suggest-spinner">{t('suggest.searching')}</span>}
           </div>
           {shelfItems.length > 0 && (
             <div className="suggest-manga-strip">
@@ -169,7 +171,7 @@ export function LiveSearchSuggestions({
       )}
       {matchingSources.length > 0 && onOpenSource && (
         <div className="suggest-section">
-          <div className="suggest-heading">Nguồn phù hợp</div>
+          <div className="suggest-heading">{t('suggest.sourcesHeading')}</div>
           {matchingSources.map((s) => (
             <button
               key={`src-${s.name}`}
@@ -186,7 +188,7 @@ export function LiveSearchSuggestions({
               <SourceFavicon source={s.name} title={s.title} size="md" />
               <div className="suggest-meta">
                 <strong>{s.title}</strong>
-                <span>Mở kho truyện {s.title}</span>
+                <span>{t('suggest.openCatalogOf', { title: s.title })}</span>
               </div>
             </button>
           ))}
@@ -194,7 +196,7 @@ export function LiveSearchSuggestions({
       )}
       {filteredRecents.length > 0 && (
         <div className="suggest-section">
-          <div className="suggest-heading">Tìm kiếm gần đây</div>
+          <div className="suggest-heading">{t('suggest.recentHeading')}</div>
           {filteredRecents.slice(0, 5).map((r) => (
             <div className="suggest-recent-row" key={`rec-${r}`}>
               <button
@@ -212,7 +214,7 @@ export function LiveSearchSuggestions({
               <button
                 type="button"
                 className="suggest-recent-del icon-button"
-                aria-label={`Xóa từ khóa ${r}`}
+                aria-label={t('suggest.removeRecentAria', { query: r })}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -226,7 +228,7 @@ export function LiveSearchSuggestions({
         </div>
       )}
       {nothingYet && (
-        <div className="suggest-empty">Không có gợi ý nhanh phù hợp cho “{trimmed}”.</div>
+        <div className="suggest-empty">{t('suggest.emptyFor', { query: trimmed })}</div>
       )}
       {!!trimmed && onSubmitGlobal && (
         <button
@@ -238,7 +240,7 @@ export function LiveSearchSuggestions({
             onSubmitGlobal();
           }}
         >
-          Tìm “{trimmed}” trên tất cả nguồn →
+          {t('suggest.searchAllFor', { query: trimmed })}
         </button>
       )}
     </div>

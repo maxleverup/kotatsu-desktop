@@ -534,3 +534,32 @@ test('updater contract types include AppUpdateInfo, AppUpdateProgress and Reader
   assert.equal(progress.status,'downloading');
   assert.equal(updateFields.auto_check_updates,true);
 });
+
+import {RelatedCache} from '../utils.ts';
+test('RelatedCache caches non-empty responses, coalesces concurrent requests and filters excludes',async()=>{
+  let calls=0;
+  const gate=Promise.withResolvers<{strategy:string;searchedSources:number;items:{id:string;title:string;source:string}[]}>();
+  const cache=new RelatedCache<{strategy:string;searchedSources:number;items:{id:string;title:string;source:string}[]}>({ttlMs:60_000,maxEntries:2});
+  const req={source:'TRUYENQQ',url:'/m/1',title:'Test Manga',locale:'vi',mangaHandle:'h-1'};
+  assert.equal(cache.peek(req),undefined);
+  const loader=()=>{calls++;return gate.promise;};
+  const p1=cache.getOrLoad(req,loader);
+  const p2=cache.getOrLoad({...req,excludeKeys:['TRUYENQQ:2']},loader);
+  assert.equal(calls,1);
+  gate.resolve({
+    strategy:'related',
+    searchedSources:1,
+    items:[
+      {id:'2',title:'Two',source:'TRUYENQQ'},
+      {id:'3',title:'Three',source:'OTRUYEN'},
+    ],
+  });
+  const [r1,r2]=await Promise.all([p1,p2]);
+  assert.equal(r1.items.length,2);
+  assert.deepEqual(r2.items.map(i=>i.id),['3']);
+  assert.equal(cache.peek(req)?.items.length,2);
+  assert.deepEqual(cache.peek({...req,excludeKeys:['OTRUYEN:3']})?.items.map(i=>i.id),['2']);
+  const r3=await cache.getOrLoad(req,loader);
+  assert.equal(r3.items.length,2);
+  assert.equal(calls,1);
+});

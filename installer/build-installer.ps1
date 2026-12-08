@@ -1,7 +1,7 @@
 ﻿# installer/build-installer.ps1 — PowerShell / Inno Setup 6 build wrapper
 param(
-  [string]$Version = "0.63.0",
-  [string]$OutputName = "KotatsuDesktop-Setup-v63"
+  [string]$Version = "0.65.0",
+  [string]$OutputName = "KotatsuDesktop-Setup-v65"
 )
 
 $ErrorActionPreference = "Stop"

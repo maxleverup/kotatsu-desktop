@@ -8,12 +8,10 @@ export const fitOptions=[['contain','Vừa khung'],['width','Vừa rộng'],['he
 
 export function ReaderPreferences({settings:s,onChange,section}:Prefs) {
  const {t}=useI18n();
- const modes=[{value:'WEBTOON',label:'Webtoon'},{value:'LTR',label:t('tab.history')==='Lịch sử'?'Trái -> Phải':'LTR'},{value:'RTL',label:t('tab.history')==='Lịch sử'?'Phải -> Trái':'RTL'},{value:'DOUBLE',label:t('tab.history')==='Lịch sử'?'Trang đôi':'Double'}];
- const fitLabels:Record<string,string>=t('tab.history')==='Lịch sử'
-  ?{contain:'Vừa khung',width:'Vừa rộng',height:'Vừa cao',original:'Gốc'}
-  :{contain:'Contain',width:'Fit width',height:'Fit height',original:'Original'};
+ const modes=[{value:'WEBTOON',label:'Webtoon'},{value:'LTR',label:t('reader.modeLtr')},{value:'RTL',label:t('reader.modeRtl')},{value:'DOUBLE',label:t('reader.modeDouble')}];
+ const fitLabels:Record<string,string>={contain:t('reader.fitContain'),width:t('reader.fitWidth'),height:t('reader.fitHeight'),original:t('reader.fitOriginal')};
  const fitSegmented=fitOptions.map(([value,fallback])=>({value,label:fitLabels[value]??fallback}));
- const backgrounds=[{value:'black',label:'Dark/Black'},{value:'dark',label:'Gray-Dark'},{value:'gray',label:'Gray'},{value:'paper',label:'Sepia'},{value:'white',label:'White'}];
+ const backgrounds=[{value:'black',label:t('reader.bgBlack')},{value:'dark',label:t('reader.bgDark')},{value:'gray',label:t('reader.bgGray')},{value:'paper',label:t('reader.bgPaper')},{value:'white',label:t('reader.bgWhite')}];
  const maxWidthOptions=[{value:'full',label:t('reader.maxWidthFull')},{value:'limited',label:t('reader.maxWidthLimited')}];
  const check=(key:{[K in keyof ReaderSettings]:ReaderSettings[K] extends boolean?K:never}[keyof ReaderSettings],label:string)=>
   <ToggleSwitch checked={s[key]} label={label} onChange={v=>onChange({[key]:v})}/>;
@@ -25,7 +23,7 @@ export function ReaderPreferences({settings:s,onChange,section}:Prefs) {
   {range('reader_zoom',t('reader.zoom'),100,400,1,'%')}
   <SegmentedControl label={t('reader.maxWidth')} value={s.reader_max_width>0?'limited':'full'} options={maxWidthOptions} onChange={v=>onChange({reader_max_width:v==='full'?0:900})}/>
   {s.reader_max_width>0&&range('reader_max_width',t('reader.maxWidthLimited'),600,1400,1,' px')}
-  <SegmentedControl label={t('reader.bg')} value={s.reader_bg} options={t('tab.history')==='Lịch sử'?[{value:'black',label:'Đen'},{value:'dark',label:'Tối'},{value:'gray',label:'Xám'},{value:'paper',label:'Giấy'},{value:'white',label:'Trắng'}]:backgrounds} onChange={v=>onChange({reader_bg:v as ReaderSettings['reader_bg']})}/>
+  <SegmentedControl label={t('reader.bg')} value={s.reader_bg} options={backgrounds} onChange={v=>onChange({reader_bg:v as ReaderSettings['reader_bg']})}/>
   {check('reader_gaps',t('reader.gaps'))}{s.reader_gaps&&range('reader_gap_size',t('reader.gapSize'),0,32,1,' px')}
   <fieldset className="settings-fieldset"><legend>{t('reader.imageColor')}</legend>{range('reader_brightness',t('reader.brightness'),50,160,1,'%')}{range('reader_contrast',t('reader.contrast'),50,160,1,'%')}
    {check('reader_invert',t('reader.invert'))}{check('reader_grayscale',t('reader.grayscale'))}

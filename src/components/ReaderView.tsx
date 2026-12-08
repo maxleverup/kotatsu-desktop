@@ -1,7 +1,7 @@
 // src/components/ReaderView.tsx — React / WebView2 / Windows
 import {VerifyHandoffButton,isVerificationError} from './VerifyHandoffButton';
 import {listen} from '@tauri-apps/api/event';
-import {memo,useCallback,useEffect,useLayoutEffect,useRef,useState,type PointerEvent} from 'react';
+import {memo,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,type PointerEvent} from 'react';
 import {api,takePrewarmedPageBinary,type PageItem} from '../api';
 import type {ChapterItem,MangaSeed,PageImagePayload,ReaderSession,ReaderSettings,Region} from '../types';
 import {EraseGestureDetector,mapClientRectToSourceRegion,mapSourceRegionToDisplayRect} from '../eraseGesture';
@@ -15,6 +15,7 @@ import {getChapterStatusMap} from '../readChapters';
 import {createPageScheduler} from '../pageScheduler';
 import {useBackHandler} from '../backNavigation';
 import {useI18n} from '../i18n';
+import {appLocaleTag} from '../i18nData';
 import {capturePageAnchor,clampReaderZoom,clampReaderZoomFloat,computeNextWheelZoomFloat,computeZoomCanvasTransform,findZoomAnchorPage} from '../readerZoom';
 import {isBlankSolidImage} from '../blankPage';
 
@@ -28,10 +29,10 @@ type ResizeGlide={rafId:number;lastTime:number;scale:number};
 type PageLoader=ReturnType<typeof createPageScheduler<PageImagePayload>>['run'];
 const releaseImage=(data?:PageImagePayload)=>{if(data?.isBlobUrl&&data.dataUrl)URL.revokeObjectURL(data.dataUrl);};
 const sameCursor=(a:Cursor,b:Cursor)=>a.segment===b.segment&&a.page===b.page;
-const readerDateFmt=new Intl.DateTimeFormat('vi-VN');
-
 export function ReaderView(p:Props){
- const {t:tr}=useI18n();
+ const {t:tr,lang}=useI18n();
+ const readerDateFmt=useMemo(()=>new Intl.DateTimeFormat(appLocaleTag(lang)),[lang]);
+ const chTitle=useCallback((ch:ChapterItem)=>chapterName(ch,num=>tr('detail.chapterFallback',{num})),[tr]);
  const {session:s,settings:t}=p,web=t.reader_mode==='WEBTOON',double=t.reader_mode==='DOUBLE';
  const makeSegment=(chapterIndex:number):Segment=>({chapterIndex,chapter:s.chapters[chapterIndex],pages:[],loading:true});
  const initialHydrationRef=useRef<{sessionId:number;pages:PageItem[];startPage:number}|null|undefined>(undefined);
@@ -274,7 +275,7 @@ export function ReaderView(p:Props){
   setSegments(items=>items.some(x=>x.chapterIndex===n)?items.map(x=>x.chapterIndex===n?{...x,loading:true,error:undefined}:x):[...items,seg]);
   void api.pages(seg.chapter.chapterHandle).then(list=>{
    if(!alive.current)return;
-   if(!list.length)throw Error('Chương này chưa có trang.');
+   if(!list.length)throw Error(tr('reader.noPagesError'));
    const startPage=initial?Math.min(Math.max(0,Math.trunc(s.initialPage)),list.length-1):0;
    queuePrefetch(list.slice(startPage,startPage+Math.max(6,t.reader_preload_pages+2)).map(x=>x.pageHandle));
    if(initial){setCursor({segment:0,page:startPage});if(web&&(startPage||s.initialScroll>0))anchor.current={segment:0,page:startPage,offset:Math.max(0,s.initialScroll)};}
@@ -650,20 +651,20 @@ export function ReaderView(p:Props){
   window.addEventListener('keydown',key,true);return()=>window.removeEventListener('keydown',key,true);
  });
  const refresh=()=>R(x=>x+1);
- const erase=async(page:PageItem,region:Region)=>{U(true);try{const {rule}=await api.remember(page.pageHandle,region,s.manga.title),id=await api.addHiddenImage(rule);const undo={label:'Hoàn tác',run:async()=>{await api.deleteHiddenImage(id);await api.syncErase();refresh();}};try{await api.syncErase();refresh();p.onNotify('Đã tẩy ảnh',undo);}catch(e){p.onNotify(`Đã lưu nhưng chưa đồng bộ: ${e}`,undo);}B(false);}finally{U(false);}};
+ const erase=async(page:PageItem,region:Region)=>{U(true);try{const {rule}=await api.remember(page.pageHandle,region,s.manga.title),id=await api.addHiddenImage(rule);const undo={label:tr('toast.undo'),run:async()=>{await api.deleteHiddenImage(id);await api.syncErase();refresh();}};try{await api.syncErase();refresh();p.onNotify(tr('reader.erasedToast'),undo);}catch(e){p.onNotify(tr('reader.savedSyncFailed',{error:String(e)}),undo);}B(false);}finally{U(false);}};
  const bases=segments.map((_,i)=>segments.slice(0,i).reduce((total,x)=>total+x.pages.length,0));
  const activeFlat=bases[cursor.segment]+index;
  const nearNext=web&&t.reader_infinite_scroll&&cursor.segment===segments.length-1&&index>=pages.length-3;
  useEffect(()=>{if(nearNext&&last.pages.length&&!last.loading&&!last.error&&last.chapterIndex+1<s.chapters.length)load(makeSegment(last.chapterIndex+1));},[nearNext,last,s]);
- const query=chapterQuery.normalize('NFKC').trim().toLocaleLowerCase('vi');
+ const query=chapterQuery.normalize('NFKC').trim().toLocaleLowerCase(lang);
  const chapterRows=(t.chapters_reverse?s.chapters.map((ch,i)=>({ch,i})).reverse():s.chapters.map((ch,i)=>({ch,i})))
-  .filter(({ch})=>[chapterName(ch),ch.number,ch.scanlator,ch.branch].join(' ').toLocaleLowerCase('vi').includes(query));
+  .filter(({ch})=>[chTitle(ch),ch.number,ch.scanlator,ch.branch].join(' ').toLocaleLowerCase(lang).includes(query));
  const marked=new Set([...p.bookmarkedKeys].map(key=>key.split(':')[0]));
  const chapterStatuses=getChapterStatusMap(s.chapters,c.id,new Set([...p.readChapterIds,...completed.current]),t.track_history&&!s.incognito?c.id:'');
  const displayRatio=draft??(web?progress:pages.length>1?index/(pages.length-1):0);
  const hudButton=(label:string,Icon:typeof ArrowLeft,click:()=>void,action?:ShortcutAction,disabled=false,pressed?:boolean)=>{
   const combo=action?t.reader_shortcuts[action]:'';
-  return <button type="button" className="icon-button" aria-label={label} title={combo?`${label} (${formatShortcut(combo)})`:label} disabled={disabled} aria-pressed={pressed} onClick={click}><Icon size={19} aria-hidden="true"/></button>;
+  return <button type="button" className="icon-button" aria-label={label} title={combo?`${label} (${formatShortcut(combo,tr('shortcuts.unassigned'))})`:label} disabled={disabled} aria-pressed={pressed} onClick={click}><Icon size={19} aria-hidden="true"/></button>;
  };
  const canPan=liveZoom>100&&!box;
  const endPan=(e:PointerEvent<HTMLDivElement>,cancel=false)=>{
@@ -677,19 +678,21 @@ export function ReaderView(p:Props){
   }
  };
  const hasFilter=t.reader_brightness!==100||t.reader_contrast!==100||t.reader_invert||t.reader_grayscale;
+ const fitMode=fitOptions[fitIndex]?.[0]??fitOptions[0][0];
+ const fitLabel=tr(fitMode==='width'?'reader.fitWidth':fitMode==='height'?'reader.fitHeight':fitMode==='original'?'reader.fitOriginal':'reader.fitContain');
  const styles={'--reader-zoom':liveZoom/100,...(t.reader_max_width?{'--reader-limit':`${t.reader_max_width}px`}:{}),
   '--reader-gap':`${t.reader_gaps?t.reader_gap_size:0}px`,'--reader-filter':hasFilter?`brightness(${t.reader_brightness/100}) contrast(${t.reader_contrast/100}) invert(${+t.reader_invert}) grayscale(${+t.reader_grayscale})`:'none'} as React.CSSProperties;
- return <section ref={readerRef} className="reader" data-accent={t.accent_preset} style={styles} aria-label="Trình đọc">
+ return <section ref={readerRef} className="reader" data-accent={t.accent_preset} style={styles} aria-label={tr('reader.ariaLabel')}>
   <div className={`reader-stage reader-${t.reader_bg}`}>
    <header className="reader-hud top toolbar" data-visible={visible?'true':'false'} inert={!visible||undefined} aria-hidden={!visible||undefined}>
-    {hudButton('Quay lại',ArrowLeft,back,'back')}
-    <strong className="reader-title" title={s.manga.title}>{s.incognito?'[Ẩn danh] ':''}{chapterName(c)} · {s.manga.title}</strong>
-    {hudButton('Tẩy ảnh',Eraser,()=>B(x=>!x),'toggleErase',false,box)}
-    {hudButton(`Đổi cách vừa ảnh: ${fitOptions[fitIndex]?.[1]??fitOptions[0][1]}`,Scan,cycleFit,'fitToggle')}
-    {hudButton('Thiết lập',SlidersHorizontal,openSettings,'toggleSettings',false,sheet==='settings')}
+    {hudButton(tr('common.back'),ArrowLeft,back,'back')}
+    <strong className="reader-title" title={s.manga.title}>{s.incognito?tr('reader.incognitoPrefix'):''}{chTitle(c)} · {s.manga.title}</strong>
+    {hudButton(tr('reader.eraseAction'),Eraser,()=>B(x=>!x),'toggleErase',false,box)}
+    {hudButton(tr('reader.cycleFitTitle',{fit:fitLabel}),Scan,cycleFit,'fitToggle')}
+    {hudButton(tr('tab.settings'),SlidersHorizontal,openSettings,'toggleSettings',false,sheet==='settings')}
    </header>
    <footer className="reader-hud bottom toolbar" data-visible={visible?'true':'false'} inert={!visible||undefined} aria-hidden={!visible||undefined}>
-    {hudButton('Chương trước',SkipBack,()=>change(chapterIndex-1),'prevChapter',!chapterIndex)}
+    {hudButton(tr('reader.prevChapter'),SkipBack,()=>change(chapterIndex-1),'prevChapter',!chapterIndex)}
     <div className="reader-scrubber-wrap"
      onPointerDown={e=>{
       if(!hasPages||e.button!==0||!e.isPrimary)return;
@@ -698,13 +701,13 @@ export function ReaderView(p:Props){
       scrubbing.current={segment:cursor.segment,ratio:displayRatio,pointerId:e.pointerId};moveScrub(e);
      }}
      onPointerMove={moveScrub} onPointerUp={e=>{moveScrub(e);endScrub(e.pointerId);}} onPointerCancel={e=>endScrub(e.pointerId)} onLostPointerCapture={e=>endScrub(e.pointerId)} onClick={e=>e.stopPropagation()}>
-     <input ref={scrubberInput} className="reader-scrubber" type="range" aria-label="Tiến độ đọc" aria-valuetext={formatPercent3(displayRatio)} min={0} max={100000} step={1}
+     <input ref={scrubberInput} className="reader-scrubber" type="range" aria-label={tr('reader.scrubberAria')} aria-valuetext={formatPercent3(displayRatio)} min={0} max={100000} step={1}
       value={Math.round(displayRatio*100000)} disabled={!hasPages}
       onChange={e=>{if(scrubbing.current)return;stopRestore();finishSeek(e.target.valueAsNumber/100000,cursor.segment);}}/>
     </div>
-    <span className="reader-percent" title="Tiến độ trong chương">{formatPercent3(displayRatio)}</span>
-    {hudButton('Chương sau',SkipForward,()=>change(chapterIndex+1),'nextChapter',chapterIndex+1>=s.chapters.length)}
-     {hudButton('Chương',List,openChapters,'toggleChapters',false,sheet==='chapters')}
+    <span className="reader-percent" title={tr('reader.percentTitle')}>{formatPercent3(displayRatio)}</span>
+    {hudButton(tr('reader.nextChapter'),SkipForward,()=>change(chapterIndex+1),'nextChapter',chapterIndex+1>=s.chapters.length)}
+     {hudButton(tr('detail.chapters'),List,openChapters,'toggleChapters',false,sheet==='chapters')}
    </footer>
   <div ref={scroll} className={`reader-scroll ${web?'webtoon':'paged'} ${t.reader_gaps?'gaps':''} ${liveZoom<=100?'zoom-fit':'is-zoomed'}`}
    onWheel={e=>{if(!e.ctrlKey&&!e.metaKey){if(glideRef.current)commitZoomGlideRef.current();zoomLock.current=undefined;}eligibleCompletion.current=true;stopRestore();}} onTouchStart={()=>{eligibleCompletion.current=true;stopRestore();}}
@@ -735,8 +738,8 @@ export function ReaderView(p:Props){
    onClick={e=>{const start=downPoint.current;downPoint.current=undefined;if(box||(e.target as Element).closest('.page-art,button,input,select,a,.erase-confirm,.chapter-divider')||start&&Math.hypot(e.clientX-start.x,e.clientY-start.y)>=8)return;const b=e.currentTarget.getBoundingClientRect();tap((e.clientX-b.left)/b.width);}}>
    <div ref={canvasRef} className="reader-zoom-canvas">
    {segments.map((seg,j)=>(web||j===cursor.segment)&&<div key={seg.chapterIndex} className="reader-segment" data-reader-segment={j}>
-    {j>0&&web&&<div className="chapter-divider">{chapterName(seg.chapter)}</div>}
-    {seg.loading?<p className="reader-end" role="status">Đang tải {j===0?'trang…':'chương tiếp theo…'}</p>:seg.error?<p className="reader-end" role="alert">{seg.error} <button onClick={()=>load(seg,j===0)}>Thử lại</button>{isVerificationError(seg.error)&&<VerifyHandoffButton url={s.manga.publicUrl||s.seed.publicUrl} source={s.seed.source}/>}</p>:seg.pages.map((page,i)=>{
+    {j>0&&web&&<div className="chapter-divider">{chTitle(seg.chapter)}</div>}
+    {seg.loading?<p className="reader-end" role="status">{j===0?tr('reader.loadingFirstPage'):tr('reader.loadingNextChapter')}</p>:seg.error?<p className="reader-end" role="alert">{seg.error} <button onClick={()=>load(seg,j===0)}>{tr('common.retry')}</button>{isVerificationError(seg.error)&&<VerifyHandoffButton url={s.manga.publicUrl||s.seed.publicUrl} source={s.seed.source}/>}</p>:seg.pages.map((page,i)=>{
      if(!(web||i===index||(double&&i===index+1)))return null;
      const flat=bases[j]+i,delta=flat-activeFlat;
      const mountBefore=8,mountAfter=Math.max(12,t.reader_preload_pages+6);
@@ -751,22 +754,22 @@ export function ReaderView(p:Props){
      return <ReaderPage key={page.pageHandle} page={page} source={s.seed.source} sourcePageUrl={s.manga.publicUrl||s.seed.publicUrl} segment={j} index={i} active={delta>=-3&&(delta<=t.reader_preload_pages||double&&i===index+1)} priority={Math.abs(delta)+(flat<activeFlat?10:0)} loadPage={scheduler.run} revision={revision} settings={t} box={box} busy={busy} double={double} web={web} canPan={canPan} initialBlank={blankHandles.current.has(page.pageHandle)} cachedDimensions={dimensionsCacheRef.current.get(page.pageHandle)} onDimensions={onPageDimensions} onLoad={()=>onRendered({segment:j,page:i},page)} onBlank={node=>onBlankPage(page,node)} onErase={r=>erase(page,r)} onTap={tap}/>;
     })}
    </div>)}
-   {web&&last.pages.length>0&&last.chapterIndex+1===s.chapters.length&&<p className="reader-end">Đã hết chương.</p>}
+   {web&&last.pages.length>0&&last.chapterIndex+1===s.chapters.length&&<p className="reader-end">{tr('reader.endOfChapters')}</p>}
    {web&&<div className="reader-next-sentinel" ref={tail} aria-hidden="true"/>}
    </div>
   </div>
-  <button ref={zoomPillRef} type="button" className="reader-zoom-pill" data-visible={zoomBadgeVisible||(hud&&liveZoom!==100)} aria-label="Đặt lại phóng to 100%" title="Nhấn hoặc Ctrl+0 để đặt lại 100%" onClick={()=>applyAnchoredZoom(100,undefined,undefined,true)}>{liveZoom}%</button>
+  <button ref={zoomPillRef} type="button" className="reader-zoom-pill" data-visible={zoomBadgeVisible||(hud&&liveZoom!==100)} aria-label={tr('reader.resetZoomAria')} title={tr('reader.resetZoomTitle')} onClick={()=>applyAnchoredZoom(100,undefined,undefined,true)}>{liveZoom}%</button>
   {sheet&&<section className="reader-sheet" aria-label={sheet==='settings'?tr('settings.reader'):tr('detail.chapters')}>
    <div className="toolbar reader-sheet-header"><h2>{sheet==='settings'?tr('settings.reader'):tr('detail.chapters')}</h2>{hudButton(tr('common.close'),X,()=>S(''))}</div>
    {sheet==='chapters'?<>
-    <div className="toolbar chapter-search"><Search aria-hidden="true" size={17}/><input type="search" placeholder="Tìm chương" aria-label="Tìm chương" value={chapterQuery} onChange={e=>Q(e.target.value)}/>
-     {hudButton('Đảo thứ tự chương',ArrowUpDown,()=>readerUpdate({chapters_reverse:!t.chapters_reverse}),undefined,false,t.chapters_reverse)}</div>
-    <p className="muted chapter-count">{chapterRows.length} / {s.chapters.length} chương</p>
+    <div className="toolbar chapter-search"><Search aria-hidden="true" size={17}/><input type="search" placeholder={tr('reader.searchChapter')} aria-label={tr('reader.searchChapter')} value={chapterQuery} onChange={e=>Q(e.target.value)}/>
+     {hudButton(tr('reader.reverseOrder'),ArrowUpDown,()=>readerUpdate({chapters_reverse:!t.chapters_reverse}),undefined,false,t.chapters_reverse)}</div>
+    <p className="muted chapter-count">{tr('reader.chaptersCountOf',{shown:chapterRows.length,total:s.chapters.length})}</p>
     <div className="chapter-list reader-chapter-list">{chapterRows.map(({ch,i})=>{const status=chapterStatuses.get(ch.id);return <button data-read-status={status} key={ch.chapterHandle} ref={i===chapterIndex?currentRow:undefined} aria-current={i===chapterIndex?'page':undefined} onClick={()=>i===chapterIndex?S(''):change(i)}>
-      <span className="chapter-copy"><strong>{chapterName(ch)}</strong><small>{[ch.number!=null?`#${ch.number}`:'',ch.uploadDate?readerDateFmt.format(ch.uploadDate):'',ch.scanlator||ch.branch].filter(Boolean).join(' · ')}</small></span>
-      <span className="chapter-badges">{marked.has(ch.id)&&<Bookmark size={16} aria-label="Đã đánh dấu"/>}{status==='read'&&<Check className="chapter-read-icon" aria-label="Đã đọc"/>}{status==='current'&&<span className="chapter-dot" aria-label="Đang đọc"/>}</span></button>;})}</div>
+      <span className="chapter-copy"><strong>{chTitle(ch)}</strong><small>{[ch.number!=null?`#${ch.number}`:'',ch.uploadDate?readerDateFmt.format(ch.uploadDate):'',ch.scanlator||ch.branch].filter(Boolean).join(' · ')}</small></span>
+      <span className="chapter-badges">{marked.has(ch.id)&&<Bookmark size={16} aria-label={tr('reader.bookmarkedAria')}/>}{status==='read'&&<Check className="chapter-read-icon" aria-label={tr('reader.readAria')}/>}{status==='current'&&<span className="chapter-dot" aria-label={tr('reader.readingAria')}/>}</span></button>;})}</div>
    </>:<>
-    <div className="reader-pref-tabs" aria-label="Nhóm thiết lập">{([['display','Hiển thị'],['reading','Đọc & Tải'],['shortcuts','Phím tắt']] as const).map(([id,label])=><button key={id} aria-pressed={edition===id} onClick={()=>E(id)}>{label}</button>)}</div>
+    <div className="reader-pref-tabs" aria-label={tr('reader.prefTabsAria')}>{([['display',tr('settings.readerDisplay')],['reading',tr('settings.readerReading')],['shortcuts',tr('settings.shortcuts')]] as const).map(([id,label])=><button key={id} aria-pressed={edition===id} onClick={()=>E(id)}>{label}</button>)}</div>
     <div className="reader-sheet-content">{edition==='shortcuts'?<ShortcutEditor shortcuts={t.reader_shortcuts} onChange={reader_shortcuts=>readerUpdate({reader_shortcuts})}/>:<><ReaderPreferences section={edition} settings={t} onChange={readerUpdate}/><button type="button" className="reader-guide-reopen-btn" onClick={()=>{S('');setGuideOpen(true);}}><HelpCircle size={16} aria-hidden="true"/>{tr('reader.openGuide')}</button></>}</div>
    </>}
   </section>}
@@ -814,6 +817,7 @@ export function ReaderView(p:Props){
 }
 
 const ReaderPage=memo(function ReaderPage({page,source,sourcePageUrl,segment,index,active,priority,loadPage,revision,settings,box,busy,double,web,canPan,initialBlank,cachedDimensions,onDimensions,onLoad,onBlank,onErase,onTap}:{page:PageItem;source?:string;sourcePageUrl?:string;segment:number;index:number;active:boolean;priority:number;loadPage:PageLoader;revision:number;settings:ReaderSettings;box:boolean;busy:boolean;double:boolean;web:boolean;canPan:boolean;initialBlank:boolean;cachedDimensions?:{width:number;height:number};onDimensions:(pageHandle:string,width:number,height:number)=>void;onLoad:()=>void;onBlank:(node:HTMLElement|null)=>void;onErase:(r:Region)=>Promise<void>;onTap:(x:number)=>void}){
+ const {t:tr}=useI18n();
  const consumedPrewarmRef=useRef(false);
  const [data,D]=useState<PageImagePayload|undefined>(()=>{
   if(!active||initialBlank)return undefined;
@@ -860,12 +864,12 @@ const ReaderPage=memo(function ReaderPage({page,source,sourcePageUrl,segment,ind
  if(blank&&!peek){
   return web
    ?<div className="reader-page is-blank" data-seg={segment} data-page={index} data-active={active} data-blank="true"/>
-   :<div className="reader-page" data-seg={segment} data-page={index} data-active={active} data-blank="true"><p className="reader-end">Trang {index+1} trống từ nguồn <button onClick={()=>P(true)}>Xem ảnh gốc</button></p></div>;
+   :<div className="reader-page" data-seg={segment} data-page={index} data-active={active} data-blank="true"><p className="reader-end">{tr('reader.blankPageNotice',{page:index+1})} <button onClick={()=>P(true)}>{tr('reader.viewOriginal')}</button></p></div>;
  }
  return <div className={`reader-page fit-${settings.reader_fit}${double?' double':''}`} data-seg={segment} data-page={index} data-active={active} style={dimensions?{'--image-ratio':dimensions.width/dimensions.height,'--intrinsic':`${dimensions.width}px`,'--image-aspect':`${dimensions.width}/${dimensions.height}`} as React.CSSProperties:undefined}>
-  {data?.status==='hidden'?<button onClick={()=>P(true)}>Trang {index+1} đã ẩn · Xem tạm</button>:data?.dataUrl?<div className="page-art"><img ref={img} draggable={false} decoding="async" style={{touchAction:box?'none':'pan-y pinch-zoom'}} onPointerDown={down} onPointerMove={move} onPointerUp={finish} onPointerCancel={e=>finish(e,true)} onLostPointerCapture={e=>finish(e,true)} src={data.dataUrl} alt={`Trang ${index+1}`} onLoad={e=>{const {naturalWidth:width,naturalHeight:height}=e.currentTarget;if(!peek&&isBlankSolidImage(e.currentTarget)){onBlank(e.currentTarget.closest<HTMLElement>('.reader-page'));setBlank(true);D(undefined);onLoad();return;}if(width&&height){onDimensions(page.pageHandle,width,height);G(old=>old?.width===width&&old.height===height?old:{width,height});}onLoad();}} onError={()=>{D(undefined);F('Không giải mã được ảnh.');}}/>{trail&&<svg className="wipe-trail"><polyline points={trail}/></svg>}{overlay&&<div className="erase-outline" style={mapped?{left:`${mapped.left}%`,top:`${mapped.top}%`,width:`${mapped.right-mapped.left}%`,height:`${mapped.bottom-mapped.top}%`}:{left:overlay.left,top:overlay.top,width:overlay.right-overlay.left,height:overlay.bottom-overlay.top}}>{selection&&(['left','top','right','bottom'] as const).map(edge=><button className={`erase-edge edge-${edge}`} key={edge} aria-label={`Chỉnh cạnh ${edge}`} onPointerDown={e=>{try{e.currentTarget.setPointerCapture(e.pointerId);}catch{/* Pointer already released. */}}} onPointerMove={e=>{if(!e.currentTarget.hasPointerCapture(e.pointerId))return;const r=map({left:e.clientX,right:e.clientX,top:e.clientY,bottom:e.clientY});if(!r)return;const opposite={left:'right',right:'left',top:'bottom',bottom:'top'} as const;const value=r[edge],other=selection[opposite[edge]];if((edge==='top'||edge==='left')?value<other:value>other)S({...selection,[edge]:value});}}/>)}</div>}</div>:<div className="page-placeholder">{active&&!failure?`Đang tải trang ${index+1}…`:null}</div>}
-  {failure&&<p role="alert">{failure} <button onClick={()=>{F('');R(v=>v+1);}}>Thử lại</button>{isVerificationError(failure)&&<VerifyHandoffButton url={sourcePageUrl} source={source}/>}</p>}
-  {peek&&<button onClick={()=>P(false)}>Áp dụng lại bộ tẩy</button>}
-  {selection&&<div className="erase-confirm toolbar"><button className="primary" disabled={busy} onClick={()=>void onErase(selection).then(()=>S(undefined),e=>F(String(e)))}>Tẩy vùng này</button><button disabled={busy} onClick={()=>S(undefined)}>Hủy</button></div>}
+  {data?.status==='hidden'?<button onClick={()=>P(true)}>{tr('reader.hiddenPageTemp',{page:index+1})}</button>:data?.dataUrl?<div className="page-art"><img ref={img} draggable={false} decoding="async" style={{touchAction:box?'none':'pan-y pinch-zoom'}} onPointerDown={down} onPointerMove={move} onPointerUp={finish} onPointerCancel={e=>finish(e,true)} onLostPointerCapture={e=>finish(e,true)} src={data.dataUrl} alt={tr('reader.pageAlt',{page:index+1})} onLoad={e=>{const {naturalWidth:width,naturalHeight:height}=e.currentTarget;if(!peek&&isBlankSolidImage(e.currentTarget)){onBlank(e.currentTarget.closest<HTMLElement>('.reader-page'));setBlank(true);D(undefined);onLoad();return;}if(width&&height){onDimensions(page.pageHandle,width,height);G(old=>old?.width===width&&old.height===height?old:{width,height});}onLoad();}} onError={()=>{D(undefined);F(tr('reader.decodeImageError'));}}/>{trail&&<svg className="wipe-trail"><polyline points={trail}/></svg>}{overlay&&<div className="erase-outline" style={mapped?{left:`${mapped.left}%`,top:`${mapped.top}%`,width:`${mapped.right-mapped.left}%`,height:`${mapped.bottom-mapped.top}%`}:{left:overlay.left,top:overlay.top,width:overlay.right-overlay.left,height:overlay.bottom-overlay.top}}>{selection&&(['left','top','right','bottom'] as const).map(edge=><button className={`erase-edge edge-${edge}`} key={edge} aria-label={tr('reader.adjustEdge',{edge})} onPointerDown={e=>{try{e.currentTarget.setPointerCapture(e.pointerId);}catch{/* Pointer already released. */}}} onPointerMove={e=>{if(!e.currentTarget.hasPointerCapture(e.pointerId))return;const r=map({left:e.clientX,right:e.clientX,top:e.clientY,bottom:e.clientY});if(!r)return;const opposite={left:'right',right:'left',top:'bottom',bottom:'top'} as const;const value=r[edge],other=selection[opposite[edge]];if((edge==='top'||edge==='left')?value<other:value>other)S({...selection,[edge]:value});}}/>)}</div>}</div>:<div className="page-placeholder">{active&&!failure?tr('reader.loadingPage',{page:index+1}):null}</div>}
+  {failure&&<p role="alert">{failure} <button onClick={()=>{F('');R(v=>v+1);}}>{tr('common.retry')}</button>{isVerificationError(failure)&&<VerifyHandoffButton url={sourcePageUrl} source={source}/>}</p>}
+  {peek&&<button onClick={()=>P(false)}>{tr('reader.reapplyErase')}</button>}
+  {selection&&<div className="erase-confirm toolbar"><button className="primary" disabled={busy} onClick={()=>void onErase(selection).then(()=>S(undefined),e=>F(String(e)))}>{tr('reader.eraseRegionBtn')}</button><button disabled={busy} onClick={()=>S(undefined)}>{tr('common.cancel')}</button></div>}
  </div>;
 });

@@ -1,11 +1,11 @@
 ; installer/KotatsuDesktop.iss — Inno Setup 6 / Windows x64 installer
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.63.0"
+  #define MyAppVersion "0.65.0"
 #endif
 
 #ifndef OutputName
-  #define OutputName "KotatsuDesktop-Setup-v63"
+  #define OutputName "KotatsuDesktop-Setup-v65"
 #endif
 
 [Setup]

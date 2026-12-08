@@ -478,6 +478,7 @@ fun main(args: Array<String>) {
     data class ResolvedPage(val metadata: JsonObject, val bytes: ByteArray)
     data class CachedDetail(val manga: Manga, val catalogTags: Set<MangaTag>, val tagsRepaired: Boolean, val storedAt: Long)
     data class CachedPages(val pages: List<MangaPage>, val storedAt: Long)
+    data class CachedRelated(val strategy: String, val searchedSources: Int, val ranked: List<RankedRelated>, val storedAt: Long)
     val rawPages = PageCache<RawPage>(maxEntries = 64, maxBytes = 80L * 1024 * 1024) { it.bytes.size }
     val resolvedPages = PageCache<ResolvedPage>(maxEntries = 64, maxBytes = 80L * 1024 * 1024) { it.bytes.size }
     val detailsCache = java.util.Collections.synchronizedMap(object : LinkedHashMap<String, CachedDetail>(32, .75f, true) {
@@ -486,10 +487,15 @@ fun main(args: Array<String>) {
     val pagesCache = java.util.Collections.synchronizedMap(object : LinkedHashMap<String, CachedPages>(64, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedPages>?) = size > 400
     })
+    val relatedCacheTtlNs = TimeUnit.MINUTES.toNanos(10)
+    val relatedCache = java.util.Collections.synchronizedMap(object : LinkedHashMap<String, CachedRelated>(32, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedRelated>?) = size > 200
+    })
     val fetching = ConcurrentHashMap<String, CompletableFuture<RawPage>>()
     val resolving = ConcurrentHashMap<String, CompletableFuture<ResolvedPage>>()
     val fetchingDetails = ConcurrentHashMap<String, CompletableFuture<Triple<Manga, MangaParser?, DomainSnapshot>>>()
     val fetchingPages = ConcurrentHashMap<String, CompletableFuture<List<MangaPage>>>()
+    val fetchingRelated = ConcurrentHashMap<String, CompletableFuture<CachedRelated>>()
     val prefetching = ConcurrentHashMap.newKeySet<String>()
     val decodePermits = Semaphore(minOf(4, Runtime.getRuntime().availableProcessors().coerceAtLeast(2)))
     // Parsers are also interceptors and can keep mutable source state. Reuse them
@@ -1399,231 +1405,331 @@ fun main(args: Array<String>) {
                         val excludeKeys = strings("excludeKeys", 500, 120).toSet()
                         val preferredSources = strings("sources", 45, 80)
                         val requestedLocale = primarySourceLocale(text("locale").ifEmpty { source.locale })
-
-                        val candidates = CopyOnWriteArrayList<RelatedCandidate>()
-                        val strategyRef = AtomicReference("related")
-                        val primaryFailure = AtomicReference<Exception?>(null)
-                        val searchedSources = ConcurrentHashMap.newKeySet<String>().apply { add(name) }
-
-                        fun pickOrder(orders: Set<SortOrder>): SortOrder? =
-                            listOf(SortOrder.UPDATED, SortOrder.NEWEST, SortOrder.RATING, SortOrder.POPULARITY)
-                                .firstOrNull { it in orders } ?: orders.firstOrNull()
-
-                        val stage1Tasks = mutableListOf<Future<Unit>>()
-                        val stage1Deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(5500)
-                        fun submitStage1(work: () -> Unit) {
-                            try {
-                                stage1Tasks += searchWorkers.submit(Callable { work() })
-                            } catch (_: RejectedExecutionException) { }
-                        }
-
-                        if (manga != null) {
-                            submitStage1 {
-                                val start = System.nanoTime()
-                                try {
-                                    val direct = captureListCounts(name, context.withDomains(effectiveSnap)) { ctx ->
-                                        val parser = ctx.newParserInstance(source)
-                                        runBlocking { parser.getRelatedManga(manga) }
-                                    }.filter { it.id != manga.id }
-                                    sourceScores.record(name, if (direct.isEmpty()) "empty" else "ok", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start))
-                                    direct.forEach { candidates += RelatedCandidate(name, it, directRelated = true) }
-                                } catch (e: Exception) {
-                                    primaryFailure.compareAndSet(null, e)
-                                }
-                            }
-                        }
-
                         val mangaKeyUrl = manga?.url ?: text("url").trim()
-                        if (mangaKeyUrl.isNotEmpty()) {
-                            submitStage1 {
-                                val hints = communitySimilar.fetchPublicSimilar(name, mangaKeyUrl)
-                                    .filter { seedAdult || !it.nsfw }
-                                if (hints.isNotEmpty()) {
-                                    val curatedByName = context.parsers.sources.filter(::isCuratedSource).associateBy { it.name }
-                                    val preferredSet = preferredSources.toSet()
-                                    for (hint in hints.take(10)) {
-                                        val linkPair = hint.sourceLinks.firstOrNull { it.first in preferredSet && it.first in curatedByName }
-                                            ?: hint.sourceLinks.firstOrNull { it.first == name && it.first in curatedByName }
-                                            ?: hint.sourceLinks.firstOrNull { it.first in curatedByName && primarySourceLocale(curatedByName[it.first]?.locale) == requestedLocale }
-                                            ?: hint.sourceLinks.firstOrNull { it.first in curatedByName }
-                                        if (linkPair != null) {
-                                            val (linkSource, linkKey) = linkPair
-                                            val resolved = runCatching {
-                                                val full = if (linkKey.startsWith("http://") || linkKey.startsWith("https://")) linkKey else {
-                                                    val dom = context.withDomains(effectiveSnap).newParserInstance(curatedByName.getValue(linkSource)).domain
-                                                    "https://$dom/${linkKey.trimStart('/')}"
-                                                }
-                                                runBlocking { searchContext.withDomains(effectiveSnap).resolveLink(full) }
-                                            }.getOrNull()
-                                            if (resolved != null) {
-                                                searchedSources += linkSource
-                                                candidates += RelatedCandidate(linkSource, resolved, communityScore = hint.score.coerceAtLeast(0.6))
-                                            }
-                                        }
+                        val relatedKey = "${effectiveSnap.generation}:$name:${mangaKeyUrl.ifEmpty { seedTitle.lowercase(java.util.Locale.ROOT) }}:$requestedLocale:$seedAdult"
+
+                        fun sendRelatedResponse(entry: CachedRelated) {
+                            val filtered = if (excludeKeys.isEmpty()) entry.ranked else entry.ranked.filterNot { "${it.source}:${it.manga.id}" in excludeKeys }
+                            exchange.send(200, buildJsonObject {
+                                put("strategy", entry.strategy)
+                                put("searchedSources", entry.searchedSources)
+                                put("items", buildJsonArray {
+                                    filtered.forEach { hit ->
+                                        add(buildJsonObject {
+                                            mangaJson(hit.source, hit.manga, hit.score).forEach { (k, v) -> put(k, v) }
+                                            put("matchReason", hit.reason)
+                                        })
                                     }
-                                }
+                                })
+                            })
+                        }
+
+                        val cachedHit = relatedCache[relatedKey]?.takeIf { System.nanoTime() - it.storedAt < relatedCacheTtlNs }
+                        if (cachedHit != null) {
+                            sendRelatedResponse(cachedHit)
+                            return@createContext
+                        }
+
+                        val mine = CompletableFuture<CachedRelated>()
+                        val inFlight = fetchingRelated.putIfAbsent(relatedKey, mine)
+                        val resolved = if (inFlight != null) {
+                            try {
+                                inFlight.get(6, TimeUnit.SECONDS)
+                            } catch (e: ExecutionException) {
+                                throw (e.cause as? Exception) ?: e
                             }
-                        }
+                        } else {
+                            try {
+                                val computed = run {
+                                    val candidates = CopyOnWriteArrayList<RelatedCandidate>()
+                                    val strategyRef = AtomicReference("related")
+                                    val primaryFailure = AtomicReference<Exception?>(null)
+                                    val searchedSources = ConcurrentHashMap.newKeySet<String>().apply { add(name) }
 
-                        stage1Tasks.forEach { f ->
-                            val rem = (stage1Deadline - System.nanoTime()).coerceAtLeast(80_000_000L)
-                            try { f.get(rem, TimeUnit.NANOSECONDS) } catch (_: Exception) { f.cancel(true) }
-                        }
+                                    fun pickOrder(orders: Set<SortOrder>): SortOrder? =
+                                        listOf(SortOrder.UPDATED, SortOrder.NEWEST, SortOrder.RATING, SortOrder.POPULARITY)
+                                            .firstOrNull { it in orders } ?: orders.firstOrNull()
 
-                        val stage1Distinct = candidates.asSequence()
-                            .filter { !(it.source == name && manga != null && it.manga.id == manga.id) }
-                            .map { "${it.source}:${it.manga.id}" }.distinct().count()
+                                    fun distinctCandidateCount(): Int = candidates.asSequence()
+                                        .filter { !(it.source == name && manga != null && it.manga.id == manga.id) }
+                                        .map { "${it.source}:${it.manga.id}" }.distinct().count()
 
-                        if (stage1Distinct < 4 && (seedTags.isNotEmpty() || seedAuthors.isNotEmpty())) {
-                            val meta = capabilityCache.get(context, source)
-                            val order = pickOrder(meta.sortOrders)
-                            if (order != null) {
-                                val caps = meta.capabilities
-                                val parser = context.withDomains(effectiveSnap).newParserInstance(source)
-                                val matchedTags = try {
-                                    runBlocking { selectSimilarTags(seedTags, loadOptions(source, parser, effectiveSnap).availableTags) }
-                                } catch (e: Exception) {
-                                    primaryFailure.compareAndSet(null, e)
-                                    emptyList()
-                                }
-                                val subTasks = mutableListOf<Future<Unit>>()
-                                val stage2Deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(5500)
-                                fun sub(work: () -> Unit) {
-                                    try { subTasks += searchWorkers.submit(Callable { work() }) } catch (_: RejectedExecutionException) { work() }
-                                }
-                                if (caps.isMultipleTagsSupported && matchedTags.size >= 2) {
-                                    sub {
-                                        captureListCounts(name, searchContext.withDomains(effectiveSnap)) { ctx ->
-                                            val p = ctx.newParserInstance(source)
-                                            runBlocking { p.getList(0, order, MangaListFilter(tags = matchedTags.take(3).toSet())) }
-                                        }.forEach { candidates += RelatedCandidate(name, it) }
+                                    // Phase A: parallel speculative execution (direct + parallel community resolve + same-source tags/author)
+                                    val phaseStart = System.nanoTime()
+                                    val phaseACompletion = ExecutorCompletionService<String>(searchWorkers)
+                                    val phaseAFutures = mutableListOf<Future<String>>()
+                                    fun submitPhaseA(label: String, work: () -> Unit) {
+                                        try {
+                                            phaseAFutures += phaseACompletion.submit(Callable {
+                                                work()
+                                                label
+                                            })
+                                        } catch (_: RejectedExecutionException) { }
                                     }
-                                    if (matchedTags.size >= 3) {
-                                        sub {
-                                            captureListCounts(name, searchContext.withDomains(effectiveSnap)) { ctx ->
-                                                val p = ctx.newParserInstance(source)
-                                                runBlocking { p.getList(0, order, MangaListFilter(tags = matchedTags.take(2).toSet())) }
-                                            }.forEach { candidates += RelatedCandidate(name, it) }
-                                        }
-                                    }
-                                }
-                                matchedTags.take(3).forEach { tag ->
-                                    sub {
-                                        captureListCounts(name, searchContext.withDomains(effectiveSnap)) { ctx ->
-                                            val p = ctx.newParserInstance(source)
-                                            runBlocking { p.getList(0, order, MangaListFilter(tags = setOf(tag))) }
-                                        }.forEach { candidates += RelatedCandidate(name, it) }
-                                    }
-                                }
-                                if (seedAuthors.isNotEmpty() && caps.isAuthorSearchSupported) {
-                                    sub {
-                                        captureListCounts(name, searchContext.withDomains(effectiveSnap)) { ctx ->
-                                            val p = ctx.newParserInstance(source)
-                                            runBlocking { p.getList(0, order, MangaListFilter(author = seedAuthors.first())) }
-                                        }.forEach { candidates += RelatedCandidate(name, it, authorHit = true) }
-                                    }
-                                }
-                                subTasks.forEach { f ->
-                                    val rem = (stage2Deadline - System.nanoTime()).coerceAtLeast(80_000_000L)
-                                    try { f.get(rem, TimeUnit.NANOSECONDS) } catch (_: Exception) { f.cancel(true) }
-                                }
-                            }
-                        }
 
-                        if (candidates.none { it.directRelated } && candidates.isNotEmpty()) {
-                            strategyRef.set("tags")
-                        }
-
-                        val distinctSoFar = candidates.asSequence()
-                            .filter { !(it.source == name && manga != null && it.manga.id == manga.id) }
-                            .map { "${it.source}:${it.manga.id}" }.distinct().count()
-                        if (distinctSoFar < 10) {
-                            val available = context.parsers.sources.filter { it.name != name && isCuratedSource(it) }
-                                .sortedByDescending { sourceScores.compositeScore(it.name) }
-                            val byName = available.associateBy { it.name }
-                            val adultOrigin = source.contentType in setOf(ContentType.HENTAI, ContentType.DOUJINSHI, ContentType.ARTIST_CG, ContentType.GAME_CG)
-                            val sameTypeAndLocale = available.filter {
-                                (primarySourceLocale(it.locale) == requestedLocale) &&
-                                    (adultOrigin == (it.contentType in setOf(ContentType.HENTAI, ContentType.DOUJINSHI, ContentType.ARTIST_CG, ContentType.GAME_CG)))
-                            }
-                            val sameLocale = available.filter { primarySourceLocale(it.locale) == requestedLocale }
-                            val extraSources = (preferredSources.mapNotNull(byName::get).filter {
-                                primarySourceLocale(it.locale) == requestedLocale && (!adultOrigin || it.contentType in setOf(ContentType.HENTAI, ContentType.DOUJINSHI, ContentType.ARTIST_CG))
-                            } + sameTypeAndLocale + sameLocale).distinctBy { it.name }.take(6)
-
-                            if (extraSources.isNotEmpty()) {
-                                if (candidates.none { it.directRelated }) strategyRef.set("multi_source")
-                                val tasks = mutableListOf<Future<Unit>>()
-                                val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(5500)
-                                extraSources.forEach { extra ->
-                                    try {
-                                        tasks += searchWorkers.submit(Callable {
+                                    if (manga != null) {
+                                        submitPhaseA("direct") {
                                             val start = System.nanoTime()
                                             try {
-                                                val meta = capabilityCache.get(context, extra)
-                                                val order = pickOrder(meta.sortOrders) ?: return@Callable
-                                                val caps = meta.capabilities
-                                                val p = searchContext.withDomains(effectiveSnap).newParserInstance(extra)
-                                                val matched = runCatching {
-                                                    runBlocking { selectSimilarTags(seedTags, loadOptions(extra, p, effectiveSnap).availableTags) }
-                                                }.getOrDefault(emptyList())
-                                                val list = captureListCounts(extra.name, searchContext.withDomains(effectiveSnap)) { ctx ->
-                                                    val p2 = ctx.newParserInstance(extra)
-                                                    when {
-                                                        caps.isMultipleTagsSupported && matched.size >= 2 ->
-                                                            runBlocking { p2.getList(0, order, MangaListFilter(tags = matched.take(2).toSet())) }
-                                                        matched.isNotEmpty() ->
-                                                            runBlocking { p2.getList(0, order, MangaListFilter(tags = setOf(matched.first()))) }
-                                                        seedAuthors.isNotEmpty() && caps.isAuthorSearchSupported ->
-                                                            runBlocking { p2.getList(0, order, MangaListFilter(author = seedAuthors.first())) }
-                                                        else -> emptyList()
+                                                val direct = captureListCounts(name, searchContext.withDomains(effectiveSnap)) { ctx ->
+                                                    val parser = ctx.newParserInstance(source)
+                                                    runBlocking { parser.getRelatedManga(manga) }
+                                                }.filter { it.id != manga.id }
+                                                sourceScores.record(name, if (direct.isEmpty()) "empty" else "ok", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start))
+                                                direct.forEach { candidates += RelatedCandidate(name, it, directRelated = true) }
+                                            } catch (e: Exception) {
+                                                primaryFailure.compareAndSet(null, e)
+                                            }
+                                        }
+                                    }
+
+                                    if (mangaKeyUrl.isNotEmpty()) {
+                                        submitPhaseA("community") {
+                                            val hints = communitySimilar.fetchPublicSimilar(name, mangaKeyUrl)
+                                                .filter { seedAdult || !it.nsfw }
+                                            if (hints.isNotEmpty()) {
+                                                val curatedByName = context.parsers.sources.filter(::isCuratedSource).associateBy { it.name }
+                                                val preferredSet = preferredSources.toSet()
+                                                val resolveTasks = mutableListOf<Future<Unit>>()
+                                                val resolveDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1600)
+                                                for (hint in hints.take(6)) {
+                                                    val linkPair = hint.sourceLinks.firstOrNull { it.first in preferredSet && it.first in curatedByName }
+                                                        ?: hint.sourceLinks.firstOrNull { it.first == name && it.first in curatedByName }
+                                                        ?: hint.sourceLinks.firstOrNull { it.first in curatedByName && primarySourceLocale(curatedByName[it.first]?.locale) == requestedLocale }
+                                                        ?: hint.sourceLinks.firstOrNull { it.first in curatedByName }
+                                                    if (linkPair != null) {
+                                                        val (linkSource, linkKey) = linkPair
+                                                        try {
+                                                            resolveTasks += alternativesWorkers.submit(Callable {
+                                                                val res = runCatching {
+                                                                    val full = if (linkKey.startsWith("http://") || linkKey.startsWith("https://")) linkKey else {
+                                                                        val dom = context.withDomains(effectiveSnap).newParserInstance(curatedByName.getValue(linkSource)).domain
+                                                                        "https://$dom/${linkKey.trimStart('/')}"
+                                                                    }
+                                                                    runBlocking { searchContext.withDomains(effectiveSnap).resolveLink(full) }
+                                                                }.getOrNull()
+                                                                if (res != null) {
+                                                                    searchedSources += linkSource
+                                                                    candidates += RelatedCandidate(linkSource, res, communityScore = hint.score.coerceAtLeast(0.6))
+                                                                }
+                                                            })
+                                                        } catch (_: RejectedExecutionException) { }
                                                     }
                                                 }
-                                                sourceScores.record(extra.name, if (list.isEmpty()) "empty" else "ok", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start))
-                                                searchedSources += extra.name
-                                                list.take(15).forEach { candidates += RelatedCandidate(extra.name, it) }
-                                            } catch (e: Exception) {
-                                                val st = if (classifyError(e).status in setOf(401, 403)) "protected" else "error"
-                                                sourceScores.record(extra.name, st, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start))
+                                                resolveTasks.forEach { rf ->
+                                                    val rem = (resolveDeadline - System.nanoTime()).coerceAtLeast(60_000_000L)
+                                                    try { rf.get(rem, TimeUnit.NANOSECONDS) } catch (_: Exception) { rf.cancel(true) }
+                                                }
                                             }
-                                        })
-                                    } catch (_: RejectedExecutionException) { }
+                                        }
+                                    }
+
+                                    if (seedTags.isNotEmpty() || seedAuthors.isNotEmpty()) {
+                                        submitPhaseA("same_source") {
+                                            val meta = capabilityCache.get(context, source)
+                                            val order = pickOrder(meta.sortOrders)
+                                            if (order != null) {
+                                                val caps = meta.capabilities
+                                                val parser = searchContext.withDomains(effectiveSnap).newParserInstance(source)
+                                                val matchedTags = try {
+                                                    runBlocking { selectSimilarTags(seedTags, loadOptions(source, parser, effectiveSnap).availableTags) }
+                                                } catch (e: Exception) {
+                                                    primaryFailure.compareAndSet(null, e)
+                                                    emptyList()
+                                                }
+                                                val tagTasks = mutableListOf<Future<Unit>>()
+                                                val tagDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1800)
+                                                fun submitTag(work: () -> Unit) {
+                                                    try { tagTasks += alternativesWorkers.submit(Callable { work() }) } catch (_: RejectedExecutionException) { }
+                                                }
+                                                if (caps.isMultipleTagsSupported && matchedTags.size >= 2) {
+                                                    submitTag {
+                                                        captureListCounts(name, searchContext.withDomains(effectiveSnap)) { ctx ->
+                                                            val p = ctx.newParserInstance(source)
+                                                            runBlocking { p.getList(0, order, MangaListFilter(tags = matchedTags.take(2).toSet())) }
+                                                        }.forEach { candidates += RelatedCandidate(name, it) }
+                                                    }
+                                                } else if (matchedTags.isNotEmpty()) {
+                                                    submitTag {
+                                                        captureListCounts(name, searchContext.withDomains(effectiveSnap)) { ctx ->
+                                                            val p = ctx.newParserInstance(source)
+                                                            runBlocking { p.getList(0, order, MangaListFilter(tags = setOf(matchedTags.first()))) }
+                                                        }.forEach { candidates += RelatedCandidate(name, it) }
+                                                    }
+                                                }
+                                                if (seedAuthors.isNotEmpty() && caps.isAuthorSearchSupported) {
+                                                    submitTag {
+                                                        captureListCounts(name, searchContext.withDomains(effectiveSnap)) { ctx ->
+                                                            val p = ctx.newParserInstance(source)
+                                                            runBlocking { p.getList(0, order, MangaListFilter(author = seedAuthors.first())) }
+                                                        }.forEach { candidates += RelatedCandidate(name, it, authorHit = true) }
+                                                    }
+                                                } else if (caps.isMultipleTagsSupported && matchedTags.size >= 2) {
+                                                    submitTag {
+                                                        captureListCounts(name, searchContext.withDomains(effectiveSnap)) { ctx ->
+                                                            val p = ctx.newParserInstance(source)
+                                                            runBlocking { p.getList(0, order, MangaListFilter(tags = setOf(matchedTags.first()))) }
+                                                        }.forEach { candidates += RelatedCandidate(name, it) }
+                                                    }
+                                                }
+                                                tagTasks.forEach { tf ->
+                                                    val rem = (tagDeadline - System.nanoTime()).coerceAtLeast(60_000_000L)
+                                                    try { tf.get(rem, TimeUnit.NANOSECONDS) } catch (_: Exception) { tf.cancel(true) }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    var pendingA = phaseAFutures.size
+                                    var directDone = manga == null
+                                    var phaseADeadline = phaseStart + TimeUnit.MILLISECONDS.toNanos(2500)
+                                    while (pendingA > 0) {
+                                        val rem = phaseADeadline - System.nanoTime()
+                                        if (rem <= 0L) break
+                                        val finished = try {
+                                            phaseACompletion.poll(rem, TimeUnit.NANOSECONDS)
+                                        } catch (_: InterruptedException) {
+                                            null
+                                        } ?: break
+                                        pendingA--
+                                        val label = runCatching { finished.get() }.getOrNull()
+                                        if (label == "direct") {
+                                            directDone = true
+                                            val directDistinct = candidates.asSequence()
+                                                .filter { it.directRelated && !(it.source == name && manga != null && it.manga.id == manga.id) }
+                                                .map { "${it.source}:${it.manga.id}" }.distinct().count()
+                                            if (directDistinct >= 8) {
+                                                phaseADeadline = minOf(phaseADeadline, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(200))
+                                            }
+                                        }
+                                        val nowDistinct = distinctCandidateCount()
+                                        if (nowDistinct >= 12 && (directDone || System.nanoTime() - phaseStart >= TimeUnit.MILLISECONDS.toNanos(900))) {
+                                            phaseADeadline = minOf(phaseADeadline, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(200))
+                                        }
+                                    }
+                                    phaseAFutures.forEach { if (!it.isDone) it.cancel(true) }
+
+                                    if (candidates.none { it.directRelated } && candidates.isNotEmpty()) {
+                                        strategyRef.set("tags")
+                                    }
+
+                                    // Phase B: multi-source fallback only if Phase A yielded < 10 distinct candidates
+                                    val distinctSoFar = distinctCandidateCount()
+                                    if (distinctSoFar < 10) {
+                                        val available = context.parsers.sources.filter { it.name != name && isCuratedSource(it) }
+                                            .sortedWith(
+                                                compareByDescending<ParserMangaSource> { filterOptions.get("${effectiveSnap.generation}:${it.name}") != null }
+                                                    .thenByDescending { sourceScores.compositeScore(it.name) }
+                                            )
+                                        val byName = available.associateBy { it.name }
+                                        val adultOrigin = source.contentType in setOf(ContentType.HENTAI, ContentType.DOUJINSHI, ContentType.ARTIST_CG, ContentType.GAME_CG)
+                                        val sameTypeAndLocale = available.filter {
+                                            (primarySourceLocale(it.locale) == requestedLocale) &&
+                                                (adultOrigin == (it.contentType in setOf(ContentType.HENTAI, ContentType.DOUJINSHI, ContentType.ARTIST_CG, ContentType.GAME_CG)))
+                                        }
+                                        val sameLocale = available.filter { primarySourceLocale(it.locale) == requestedLocale }
+                                        val extraSources = (preferredSources.mapNotNull(byName::get).filter {
+                                            primarySourceLocale(it.locale) == requestedLocale && (!adultOrigin || it.contentType in setOf(ContentType.HENTAI, ContentType.DOUJINSHI, ContentType.ARTIST_CG))
+                                        } + sameTypeAndLocale + sameLocale).distinctBy { it.name }.take(4)
+
+                                        if (extraSources.isNotEmpty()) {
+                                            if (candidates.none { it.directRelated }) strategyRef.set("multi_source")
+                                            val phaseBCompletion = ExecutorCompletionService<Int>(searchWorkers)
+                                            val phaseBFutures = mutableListOf<Future<Int>>()
+                                            var phaseBDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(2200)
+                                            extraSources.forEach { extra ->
+                                                try {
+                                                    phaseBFutures += phaseBCompletion.submit(Callable {
+                                                        val start = System.nanoTime()
+                                                        var added = 0
+                                                        try {
+                                                            val meta = capabilityCache.get(context, extra)
+                                                            val order = pickOrder(meta.sortOrders) ?: return@Callable 0
+                                                            val caps = meta.capabilities
+                                                            val p = searchContext.withDomains(effectiveSnap).newParserInstance(extra)
+                                                            val matched = runCatching {
+                                                                runBlocking { selectSimilarTags(seedTags, loadOptions(extra, p, effectiveSnap).availableTags) }
+                                                            }.getOrDefault(emptyList())
+                                                            val list = captureListCounts(extra.name, searchContext.withDomains(effectiveSnap)) { ctx ->
+                                                                val p2 = ctx.newParserInstance(extra)
+                                                                when {
+                                                                    caps.isMultipleTagsSupported && matched.size >= 2 ->
+                                                                        runBlocking { p2.getList(0, order, MangaListFilter(tags = matched.take(2).toSet())) }
+                                                                    matched.isNotEmpty() ->
+                                                                        runBlocking { p2.getList(0, order, MangaListFilter(tags = setOf(matched.first()))) }
+                                                                    seedAuthors.isNotEmpty() && caps.isAuthorSearchSupported ->
+                                                                        runBlocking { p2.getList(0, order, MangaListFilter(author = seedAuthors.first())) }
+                                                                    else -> emptyList()
+                                                                }
+                                                            }
+                                                            sourceScores.record(extra.name, if (list.isEmpty()) "empty" else "ok", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start))
+                                                            searchedSources += extra.name
+                                                            val topItems = list.take(15)
+                                                            topItems.forEach { candidates += RelatedCandidate(extra.name, it) }
+                                                            added = topItems.size
+                                                        } catch (e: Exception) {
+                                                            val st = if (classifyError(e).status in setOf(401, 403)) "protected" else "error"
+                                                            sourceScores.record(extra.name, st, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start))
+                                                        }
+                                                        added
+                                                    })
+                                                } catch (_: RejectedExecutionException) { }
+                                            }
+                                            var pendingB = phaseBFutures.size
+                                            while (pendingB > 0) {
+                                                val rem = phaseBDeadline - System.nanoTime()
+                                                if (rem <= 0L) break
+                                                val doneB = try {
+                                                    phaseBCompletion.poll(rem, TimeUnit.NANOSECONDS)
+                                                } catch (_: InterruptedException) {
+                                                    null
+                                                } ?: break
+                                                pendingB--
+                                                val added = runCatching { doneB.get() }.getOrDefault(0)
+                                                if (added > 0 && distinctCandidateCount() >= 12) {
+                                                    phaseBDeadline = minOf(phaseBDeadline, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(250))
+                                                }
+                                            }
+                                            phaseBFutures.forEach { if (!it.isDone) it.cancel(true) }
+                                        }
+                                    }
+
+                                    val err = primaryFailure.get()
+                                    if (candidates.isEmpty() && err != null && classifyError(err).status in setOf(401, 403, 429)) {
+                                        throw err
+                                    }
+                                    val ranked = rankRelatedCandidates(
+                                        seedId = manga?.id ?: Long.MIN_VALUE,
+                                        seedSource = name,
+                                        seedTitle = seedTitle,
+                                        seedAltTitles = seedAltTitles,
+                                        seedAuthors = seedAuthors,
+                                        seedTags = seedTags,
+                                        seedAdult = seedAdult,
+                                        excludeKeys = emptySet(),
+                                        candidates = candidates.toList(),
+                                        sourceQuality = sourceScores::compositeScore,
+                                    )
+                                    CachedRelated(
+                                        strategy = strategyRef.get(),
+                                        searchedSources = searchedSources.size,
+                                        ranked = ranked,
+                                        storedAt = System.nanoTime(),
+                                    )
                                 }
-                                tasks.forEach { f ->
-                                    val rem = (deadline - System.nanoTime()).coerceAtLeast(80_000_000L)
-                                    try { f.get(rem, TimeUnit.NANOSECONDS) } catch (_: Exception) { f.cancel(true) }
+                                if (computed.ranked.isNotEmpty()) {
+                                    relatedCache[relatedKey] = computed
                                 }
+                                mine.complete(computed)
+                                computed
+                            } catch (e: Exception) {
+                                mine.completeExceptionally(e)
+                                throw e
+                            } finally {
+                                fetchingRelated.remove(relatedKey, mine)
                             }
                         }
-
-                        val err = primaryFailure.get()
-                        if (candidates.isEmpty() && err != null && classifyError(err).status in setOf(401, 403, 429)) {
-                            throw err
-                        }
-                        val ranked = rankRelatedCandidates(
-                            seedId = manga?.id ?: Long.MIN_VALUE,
-                            seedSource = name,
-                            seedTitle = seedTitle,
-                            seedAltTitles = seedAltTitles,
-                            seedAuthors = seedAuthors,
-                            seedTags = seedTags,
-                            seedAdult = seedAdult,
-                            excludeKeys = excludeKeys,
-                            candidates = candidates.toList(),
-                            sourceQuality = sourceScores::compositeScore,
-                        )
-                        exchange.send(200, buildJsonObject {
-                            put("strategy", strategyRef.get())
-                            put("searchedSources", searchedSources.size)
-                            put("items", buildJsonArray {
-                                ranked.forEach { hit ->
-                                    add(buildJsonObject {
-                                        mangaJson(hit.source, hit.manga, hit.score).forEach { (k, v) -> put(k, v) }
-                                        put("matchReason", hit.reason)
-                                    })
-                                }
-                            })
-                        })
+                        sendRelatedResponse(resolved)
                     } else {
                         val effectiveSnap = mirrorSwitcher.effectiveDomains(snapshot)
                         val title = text("title").trim()

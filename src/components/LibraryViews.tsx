@@ -17,7 +17,7 @@ import type {ExploreIntent,GlobalSearchResult,TagItem} from '../types';
 import {ReaderPreferences} from './SettingsView';
 import {CURATED_LANGUAGES,allLanguageOptions,filterSourcesByLanguages,languageLabel,sourceLanguage,sourceLanguageOptions,sourceSearchText} from '../sourceLanguages';
 import {useI18n} from '../i18n';
-import {APP_LANGUAGES} from '../i18nData';
+import {APP_LANGUAGES,appLocaleTag} from '../i18nData';
 import {LanguageFlag} from './LanguageFlag';
 import {ShortcutEditor} from './ShortcutEditor';
 import {CHAPTER_PRESETS,countKey,filterByChapterCount,knownCount,parseMinChapters,withChapterCount,type ChapterCounts} from '../chapterFilter';
@@ -50,7 +50,7 @@ const EMPTY_TOP_SOURCES:[string,number][]=[];
 const NOOP=()=>{};
 const ASYNC_NOOP=async()=>{};
 export const LibraryViews=memo(function LibraryViews(p:Props){
- const {t,lang,tabLabel}=useI18n();
+ const {t,lang,tabLabel,langLabel}=useI18n();
  const [query,Q]=useState(''),[category,C]=useState(''),[sort,O]=useState('recent'),[form,Fm]=useState(''),[title,T]=useState(''),[error,E]=useState(''),[note,N]=useState(''),[busy,B]=useState(false),[preview,P]=useState<{path:string;data:Preview}>();
  const [localMinimum,setLocalMinimum]=useState(0),[finished,setFinished]=useState(false),[adultOnly,setAdultOnly]=useState(false),[favStateFilter,setFavStateFilter]=useState<'all'|'inFav'|'notFav'>('all'),[favTagFilter,setFavTagFilter]=useState(''),[catToolsOpen,setCatToolsOpen]=useState(false),[settingsGroup,setSettingsGroup]=useState<(typeof settingsGroups)[number][0]>('appearance');
  const [menuOpen,setMenuOpen]=useState(false),[suggestOpen,setSuggestOpen]=useState(false),menuRef=useRef<HTMLDivElement>(null),menuTrigger=useRef<HTMLButtonElement>(null);
@@ -72,7 +72,7 @@ export const LibraryViews=memo(function LibraryViews(p:Props){
  const favKeySet=useMemo(()=>tab==='history'?new Set(local.favourites.filter(r=>r.manga).map(r=>countKey({source:r.manga.source,id:r.manga_id}))):EMPTY_STRING_SET,[tab,local.favourites]);
  const run=useCallback(async(fn:()=>Promise<void>)=>{B(true);E('');N('');try{await fn();}catch(e){E(String(e));}finally{B(false);}},[]);
  const action=useCallback((fn:()=>Promise<unknown>)=>void run(async()=>{await fn();await reload();}),[run,reload]);
- const grid=(cards:Card[])=>cards.length?<MangaGrid cards={cards} mode={settings.view_mode} density={settings.grid_density} columns={settings.grid_columns} showProgressBadge={settings.show_progress_badge} showChaptersBadge={settings.show_chapters_badge} showNsfwBadge={settings.show_nsfw_badge}/>:<p className="muted">Không có truyện phù hợp.</p>;
+ const grid=(cards:Card[])=>cards.length?<MangaGrid cards={cards} mode={settings.view_mode} density={settings.grid_density} columns={settings.grid_columns} showProgressBadge={settings.show_progress_badge} showChaptersBadge={settings.show_chapters_badge} showNsfwBadge={settings.show_nsfw_badge}/>:<p className="muted">{t('common.noMatchingManga')}</p>;
  const needsSuggest=tab==='history'||tab==='favourites'||tab==='explore'||tab==='sources';
  const localSuggestItems=useMemo(()=>needsSuggest?[...new Map([...local.history.filter(r=>r.manga).map(r=>counted(r.manga)),...local.favourites.filter(r=>r.manga).map(r=>counted(r.manga))].map(m=>[`${m.source}:${m.id}`,m])).values()]:EMPTY_SEEDS,[needsSuggest,local.history,local.favourites,counted]);
  const discoverLibraryRows=useMemo<DiscoverLibraryRow[]>(()=>{
@@ -101,14 +101,14 @@ export const LibraryViews=memo(function LibraryViews(p:Props){
   const counts=new Map<string,{title:string;count:number}>();
   for(const r of local.favourites){
    for(const t of r.manga?.tags??[]){
-    const k=t.title?.trim().toLocaleLowerCase('vi');
+    const k=t.title?.trim().toLocaleLowerCase(lang);
     if(!k)continue;
     const prev=counts.get(k);
     counts.set(k,{title:prev?.title??t.title.trim(),count:(prev?.count??0)+1});
    }
   }
   return [...counts.entries()].sort((a,b)=>b[1].count-a[1].count).slice(0,8).map(([key,v])=>({key,title:v.title}));
- },[tab,local.favourites]);
+ },[tab,local.favourites,lang]);
  const submitGlobal=(word:string)=>{
   const clean=word.trim();
   if(!clean)return;
@@ -118,19 +118,19 @@ export const LibraryViews=memo(function LibraryViews(p:Props){
  };
  const searchBar=(tab==='history'||tab==='favourites')?<div className="search-suggest-wrap"><form className="m3-searchbar" onSubmit={e=>{e.preventDefault();submitGlobal(query);}}>
   <Search size={17} className="m3-searchbar-lead" aria-hidden="true"/>
-  <input type="search" aria-label="Tìm truyện trên mọi nguồn" placeholder={tab==='history'?'Tìm trong lịch sử hoặc nguồn…':'Tìm truyện…'} title="Gõ để xem gợi ý hoặc lọc, Enter để tìm trên mọi nguồn" maxLength={250} value={query} onFocus={()=>setSuggestOpen(true)} onBlur={()=>setSuggestOpen(false)} onChange={e=>{Q(e.target.value);setSuggestOpen(true);}}/>
-  {!!query&&<button type="button" className="icon-button" aria-label="Xóa từ khóa" title="Xóa từ khóa" onClick={()=>Q('')}><X size={16} aria-hidden="true"/></button>}
+  <input type="search" aria-label={t('library.searchAria')} placeholder={tab==='history'?t('common.historySearchPlaceholder'):t('common.searchPlaceholder')} title={t('library.searchTitle')} maxLength={250} value={query} onFocus={()=>setSuggestOpen(true)} onBlur={()=>setSuggestOpen(false)} onChange={e=>{Q(e.target.value);setSuggestOpen(true);}}/>
+  {!!query&&<button type="button" className="icon-button" aria-label={t('common.clear')} title={t('common.clear')} onClick={()=>Q('')}><X size={16} aria-hidden="true"/></button>}
   <ThemeToggle settings={settings} update={p.update}/>
   <div className="library-menu-wrap" ref={menuRef}>
-   <button ref={menuTrigger} type="button" className="icon-button library-menu-trigger" aria-label={activeFilters?`Tùy chọn hiển thị và bộ lọc (${activeFilters} đang bật)`:'Tùy chọn hiển thị và bộ lọc'} title="Tùy chọn hiển thị và bộ lọc" aria-expanded={menuOpen} aria-haspopup="dialog" data-active-filters={activeFilters} onClick={()=>setMenuOpen(v=>!v)}><MoreVertical aria-hidden="true"/></button>
-   {menuOpen&&<div className="library-menu-popover" role="dialog" aria-label="Tùy chọn hiển thị và bộ lọc">
-    <SegmentedControl label="Bố cục" value={settings.view_mode} options={[{value:'grid',label:'Lưới'},{value:'list',label:'Danh sách'}]} onChange={v=>p.update({view_mode:v})}/>
-    {settings.view_mode==='grid'&&<SegmentedControl label="Số ô mỗi hàng" value={String(settings.grid_columns)} options={gridColumnOptions} onChange={v=>p.update({grid_columns:Number(v)})}/>}
-    <ToggleSwitch checked={finished} label="Đã đọc xong" onChange={setFinished}/>
+   <button ref={menuTrigger} type="button" className="icon-button library-menu-trigger" aria-label={activeFilters?t('library.menuActiveAria',{count:activeFilters}):t('library.menuAria')} title={t('library.menuAria')} aria-expanded={menuOpen} aria-haspopup="dialog" data-active-filters={activeFilters} onClick={()=>setMenuOpen(v=>!v)}><MoreVertical aria-hidden="true"/></button>
+   {menuOpen&&<div className="library-menu-popover" role="dialog" aria-label={t('library.menuAria')}>
+    <SegmentedControl label={t('settings.layout')} value={settings.view_mode} options={[{value:'grid',label:t('settings.grid')},{value:'list',label:t('settings.list')}]} onChange={v=>p.update({view_mode:v})}/>
+    {settings.view_mode==='grid'&&<SegmentedControl label={t('settings.columnsPerRow')} value={String(settings.grid_columns)} options={gridColumnOptions} onChange={v=>p.update({grid_columns:Number(v)})}/>}
+    <ToggleSwitch checked={finished} label={t('filter.finished')} onChange={setFinished}/>
     <ToggleSwitch checked={adultOnly} label="18+" onChange={setAdultOnly}/>
-    <ToggleSwitch checked={settings.blur_nsfw_covers} label="Làm mờ ảnh 18+" onChange={v=>p.update({blur_nsfw_covers:v})}/>
-    <label>Số chương tối thiểu<select value={localMinimum} onChange={e=>setLocalMinimum(parseMinChapters(e.target.value))}>{CHAPTER_PRESETS.map(n=><option key={n} value={n}>{n?`${n}+ chương`:'Mọi độ dài'}</option>)}</select></label>
-    {activeFilters>0&&<button type="button" onClick={()=>{setFinished(false);setAdultOnly(false);setLocalMinimum(0);setFavStateFilter('all');setFavTagFilter('');menuTrigger.current?.focus();}}>Đặt lại bộ lọc</button>}
+    <ToggleSwitch checked={settings.blur_nsfw_covers} label={t('settings.blurNsfw')} onChange={v=>p.update({blur_nsfw_covers:v})}/>
+    <label>{t('filter.minChapters')}<select value={localMinimum} onChange={e=>setLocalMinimum(parseMinChapters(e.target.value))}>{CHAPTER_PRESETS.map(n=><option key={n} value={n}>{n?t('library.minChaptersOption',{count:n}):t('filter.anyLength')}</option>)}</select></label>
+    {activeFilters>0&&<button type="button" onClick={()=>{setFinished(false);setAdultOnly(false);setLocalMinimum(0);setFavStateFilter('all');setFavTagFilter('');menuTrigger.current?.focus();}}>{t('filter.resetFilters')}</button>}
    </div>}
   </div>
  </form><LiveSearchSuggestions open={p.visible&&suggestOpen} query={query} api={api} sources={p.sources} localItems={localSuggestItems} onOpenManga={m=>openDetail(m)} onOpenSource={s=>p.openSource(s.name)} onOpenTag={p.onOpenTag} onPickQuery={q=>{Q(q);submitGlobal(q);}} onSubmitGlobal={()=>submitGlobal(query)} onClose={()=>setSuggestOpen(false)}/></div>:null;
@@ -151,10 +151,10 @@ export const LibraryViews=memo(function LibraryViews(p:Props){
    if(localMinimum&&(total??-1)<localMinimum)continue;
    if(adultOnly&&!['ADULT','PORNOGRAPHIC'].includes(item.contentRating??''))continue;
    if(finished&&(row?.percent??0)<0.99)continue;
-   if(favTagFilter&&!(item.tags??[]).some(tg=>tg.title.toLocaleLowerCase('vi')===favTagFilter))continue;
+   if(favTagFilter&&!(item.tags??[]).some(tg=>tg.title.toLocaleLowerCase(lang)===favTagFilter))continue;
    rows.push({r,item,key});
   }
-  rows.sort((a,b)=>Number(b.r.pinned)-Number(a.r.pinned)||(sort==='name'?a.item.title.localeCompare(b.item.title,'vi'):sort==='source'?a.r.manga.source.localeCompare(b.r.manga.source):b.r.created_at-a.r.created_at));
+  rows.sort((a,b)=>Number(b.r.pinned)-Number(a.r.pinned)||(sort==='name'?a.item.title.localeCompare(b.item.title,lang):sort==='source'?a.r.manga.source.localeCompare(b.r.manga.source):b.r.created_at-a.r.created_at));
   const out:Card[]=[];
   for(const {r,item,key} of rows){
    if(seen.has(key))continue;
@@ -164,15 +164,15 @@ export const LibraryViews=memo(function LibraryViews(p:Props){
     key,
     manga:item,
     progress:progressByManga.get(key)?.percent,
-    subtitle:r.pinned?`${r.manga.source} · Đã ghim`:undefined,
+    subtitle:r.pinned?t('favourites.pinnedSubtitle',{source:r.manga.source}):undefined,
     open:()=>openDetail(rawSeed),
     onRemove:()=>action(()=>api.setMangaCategories(rawSeed,selected?local.favourites.filter(f=>f.manga_id===r.manga_id&&f.category_id!==selected.category_id).map(f=>f.category_id):[])),
-    removeLabel:selected?`Xóa khỏi "${selected.title}"`:'Xóa khỏi yêu thích',
+    removeLabel:selected?t('favourites.removeFromCategory',{category:selected.title}):t('favourites.removeFromFavourites'),
     removing:busy,
    });
   }
   return out;
- },[tab,local.favourites,selected,category,query,counted,progressByManga,localMinimum,adultOnly,finished,favTagFilter,sort,openDetail,action,busy]);
+ },[tab,local.favourites,selected,category,query,counted,progressByManga,localMinimum,adultOnly,finished,favTagFilter,sort,openDetail,action,busy,lang,t]);
  const historyGroups=useMemo(()=>{
   if(tab!=='history')return EMPTY_HISTORY_GROUPS;
   const q=query.trim().toLocaleLowerCase();
@@ -191,22 +191,22 @@ export const LibraryViews=memo(function LibraryViews(p:Props){
   }
   const wrapped=filtered.map(entry=>({updated_at:entry.r.updated_at,entry}));
   return groupHistoryByDate(wrapped).map(g=>({
-   title:g.title,
+   title:t(g.key==='today'?'history.groupToday':g.key==='yesterday'?'history.groupYesterday':g.key==='thisWeek'?'history.groupThisWeek':'history.groupEarlier'),
    cards:g.items.map(({entry:{r,item}})=>{
     const rawSeed=seed(r.manga);
     return {
      key:r.manga_id,
      manga:item,
      progress:r.percent,
-     subtitle:`${r.manga.source} · Trang ${r.page+1}`,
+     subtitle:t('history.pageSubtitle',{source:r.manga.source,page:r.page+1}),
      open:()=>openDetail(rawSeed,{chapterId:r.chapter_id,page:r.page,scroll:r.scroll}),
      onRemove:()=>action(()=>api.removeHistoryItem(r.manga_id)),
-     removeLabel:'Bỏ khỏi lịch sử',
+     removeLabel:t('history.removeItem'),
      removing:busy,
     } satisfies Card;
    }),
   }));
- },[tab,local.history,query,counted,localMinimum,adultOnly,finished,favStateFilter,favKeySet,openDetail,action,busy]);
+ },[tab,local.history,query,counted,localMinimum,adultOnly,finished,favStateFilter,favKeySet,openDetail,action,busy,t]);
  const bookmarkCards=useMemo(()=>{
   if(tab!=='bookmarks')return EMPTY_CARDS;
   return local.bookmarks.filter(r=>r.manga&&match(r.manga.title,query)).map(r=>{
@@ -215,51 +215,51 @@ export const LibraryViews=memo(function LibraryViews(p:Props){
     key:r.manga.id,
     manga:counted(r.manga),
     open:()=>openDetail(rawSeed),
-    actions:r.bookmarks.map(b=><div className="toolbar" key={`${b.chapter_id}:${b.page_id}`}><button onClick={()=>openDetail(rawSeed,{chapterId:b.chapter_id,page:b.page,scroll:b.scroll,fromBookmark:true})}>Trang {b.page+1}</button><button aria-label={`Bỏ dấu trang ${b.page+1}`} disabled={busy} onClick={()=>action(()=>api.removeBookmark(r.manga.id,b.chapter_id,b.page_id,b.page))}>Bỏ</button></div>),
+    actions:r.bookmarks.map(b=><div className="toolbar" key={`${b.chapter_id}:${b.page_id}`}><button onClick={()=>openDetail(rawSeed,{chapterId:b.chapter_id,page:b.page,scroll:b.scroll,fromBookmark:true})}>{t('bookmarks.pageBtn',{page:b.page+1})}</button><button aria-label={t('bookmarks.removeAria',{page:b.page+1})} disabled={busy} onClick={()=>action(()=>api.removeBookmark(r.manga.id,b.chapter_id,b.page_id,b.page))}>{t('bookmarks.removeShort')}</button></div>),
    } satisfies Card;
   });
- },[tab,local.bookmarks,query,counted,openDetail,busy,action]);
+ },[tab,local.bookmarks,query,counted,openDetail,busy,action,t]);
  const states=useMemo(()=>tab==='sources'?new Map(local.sources.map(s=>[s.source,s])):EMPTY_SOURCE_STATE_MAP,[tab,local.sources]);
  const top=useMemo(()=>(tab==='sources'||tab==='statistics')?Object.entries(local.history.reduce<Record<string,number>>((out,r)=>{if(r.manga)out[r.manga.source]=(out[r.manga.source]??0)+1;return out;},{})).sort((a,b)=>b[1]-a[1]).slice(0,8):EMPTY_TOP_SOURCES,[tab,local.history]);
  const catalog=tab==='sources'?p.exploreIntent:undefined;
  return <>{(tab==='history'||tab==='favourites')&&<header className="view-topbar">{searchBar}</header>}{tab==='settings'&&<header className="view-topbar"><div className="topbar-head"><h1>{tabLabel(tab)}</h1><ThemeToggle settings={settings} update={p.update}/></div></header>}{error&&<p className="error" role="alert">{error}</p>}{note&&<p role="status">{note}</p>}
  {tab==='favourites'&&<>
-  <div className="m3-category-strip" role="tablist" aria-label="Danh mục yêu thích">
-   <button type="button" role="tab" className="m3-category-tab" aria-selected={!selected} onClick={()=>{C('');Fm('');setCatToolsOpen(false);}}>Tất cả</button>
+  <div className="m3-category-strip" role="tablist" aria-label={t('favourites.categoriesAria')}>
+   <button type="button" role="tab" className="m3-category-tab" aria-selected={!selected} onClick={()=>{C('');Fm('');setCatToolsOpen(false);}}>{t('common.all')}</button>
    {categories.map(c=><button type="button" role="tab" className="m3-category-tab" key={c.category_id} aria-selected={category===c.category_id} onClick={()=>{C(c.category_id);Fm('');}}>{c.title}</button>)}
-   <button type="button" className="m3-category-add icon-button" title="Quản lý danh mục" aria-label="Quản lý danh mục" aria-expanded={catToolsOpen} onClick={()=>setCatToolsOpen(v=>!v)}><Plus size={16} aria-hidden="true"/></button>
+   <button type="button" className="m3-category-add icon-button" title={t('favourites.manageCategories')} aria-label={t('favourites.manageCategories')} aria-expanded={catToolsOpen} onClick={()=>setCatToolsOpen(v=>!v)}><Plus size={16} aria-hidden="true"/></button>
   </div>
   {(catToolsOpen||!!form)&&<div className="toolbar fav-cat-tools">
-   <button type="button" onClick={()=>{Fm('new');T('');}}><Plus size={14} aria-hidden="true"/>Thêm danh mục</button>
-   {selected&&<><button type="button" onClick={()=>{Fm('rename');T(selected.title);}}><Pencil size={14} aria-hidden="true"/>Đổi tên</button><button type="button" onClick={()=>Fm('delete')}><Trash2 size={14} aria-hidden="true"/>Xóa</button></>}
-   <select aria-label="Sắp xếp thư viện" value={sort} onChange={e=>O(e.target.value)}><option value="recent">Mới thêm</option><option value="name">Tên A–Z</option><option value="source">Nguồn</option></select>
+   <button type="button" onClick={()=>{Fm('new');T('');}}><Plus size={14} aria-hidden="true"/>{t('favourites.addCategory')}</button>
+   {selected&&<><button type="button" onClick={()=>{Fm('rename');T(selected.title);}}><Pencil size={14} aria-hidden="true"/>{t('favourites.rename')}</button><button type="button" onClick={()=>Fm('delete')}><Trash2 size={14} aria-hidden="true"/>{t('favourites.delete')}</button></>}
+   <select aria-label={t('favourites.sortAria')} value={sort} onChange={e=>O(e.target.value)}><option value="recent">{t('favourites.sortRecent')}</option><option value="name">{t('favourites.sortName')}</option><option value="source">{t('favourites.sortSource')}</option></select>
   </div>}
-  {form==='delete'&&selected?<p>Xóa danh mục và bỏ các truyện khỏi danh mục này? <button disabled={busy} onClick={()=>action(async()=>{await api.deleteCategory(category);Fm('');C('');})}>Xác nhận xóa</button> <button onClick={()=>Fm('')}>Hủy</button></p>:form&&<form className="toolbar" onSubmit={e=>{e.preventDefault();action(async()=>{if(form==='rename')await api.renameCategory(category,title);else C((await api.createCategory(title)).category_id);Fm('');});}}><input aria-label="Tên danh mục" value={title} onChange={e=>T(e.target.value)} maxLength={80}/><button disabled={busy||!title.trim()}>Lưu</button><button type="button" onClick={()=>Fm('')}>Hủy</button></form>}
-  <div className="quick-filter-row" role="group" aria-label="Lọc nhanh yêu thích">
-   <button type="button" className="quick-chip" aria-pressed={finished} onClick={()=>setFinished(v=>!v)}><Check size={14} aria-hidden="true"/>Đã đọc xong</button>
+  {form==='delete'&&selected?<p>{t('favourites.deleteConfirm')} <button disabled={busy} onClick={()=>action(async()=>{await api.deleteCategory(category);Fm('');C('');})}>{t('favourites.confirmDelete')}</button> <button onClick={()=>Fm('')}>{t('common.cancel')}</button></p>:form&&<form className="toolbar" onSubmit={e=>{e.preventDefault();action(async()=>{if(form==='rename')await api.renameCategory(category,title);else C((await api.createCategory(title)).category_id);Fm('');});}}><input aria-label={t('favourites.categoryName')} value={title} onChange={e=>T(e.target.value)} maxLength={80}/><button disabled={busy||!title.trim()}>{t('common.save')}</button><button type="button" onClick={()=>Fm('')}>{t('common.cancel')}</button></form>}
+  <div className="quick-filter-row" role="group" aria-label={t('favourites.quickFilterAria')}>
+   <button type="button" className="quick-chip" aria-pressed={finished} onClick={()=>setFinished(v=>!v)}><Check size={14} aria-hidden="true"/>{t('filter.finished')}</button>
    <button type="button" className="quick-chip" aria-pressed={adultOnly} onClick={()=>setAdultOnly(v=>!v)}>18+</button>
-   <button type="button" className="quick-chip" aria-pressed={localMinimum===50} onClick={()=>setLocalMinimum(n=>n===50?0:50)}>50+ chương</button>
+   <button type="button" className="quick-chip" aria-pressed={localMinimum===50} onClick={()=>setLocalMinimum(n=>n===50?0:50)}>{t('library.minChaptersOption',{count:50})}</button>
    {favTopTags.map(t=><button type="button" key={t.key} className="quick-chip" aria-pressed={favTagFilter===t.key} onClick={()=>setFavTagFilter(prev=>prev===t.key?'':t.key)}>{t.title}</button>)}
   </div>
   {grid(favCards)}
  </>}
  {tab==='history'&&<>
-  <div className="quick-filter-row" role="group" aria-label="Lọc nhanh lịch sử">
-   <button type="button" className="quick-chip" aria-pressed={finished} onClick={()=>setFinished(v=>!v)}><Check size={14} aria-hidden="true"/>Đã đọc xong</button>
-   <button type="button" className="quick-chip" aria-pressed={favStateFilter==='inFav'} onClick={()=>setFavStateFilter(v=>v==='inFav'?'all':'inFav')}><Heart size={14} aria-hidden="true"/>Yêu thích</button>
-   <button type="button" className="quick-chip" aria-pressed={favStateFilter==='notFav'} onClick={()=>setFavStateFilter(v=>v==='notFav'?'all':'notFav')}><HeartOff size={14} aria-hidden="true"/>Chưa lưu</button>
+  <div className="quick-filter-row" role="group" aria-label={t('history.quickFilterAria')}>
+   <button type="button" className="quick-chip" aria-pressed={finished} onClick={()=>setFinished(v=>!v)}><Check size={14} aria-hidden="true"/>{t('filter.finished')}</button>
+   <button type="button" className="quick-chip" aria-pressed={favStateFilter==='inFav'} onClick={()=>setFavStateFilter(v=>v==='inFav'?'all':'inFav')}><Heart size={14} aria-hidden="true"/>{t('filter.favourites')}</button>
+   <button type="button" className="quick-chip" aria-pressed={favStateFilter==='notFav'} onClick={()=>setFavStateFilter(v=>v==='notFav'?'all':'notFav')}><HeartOff size={14} aria-hidden="true"/>{t('filter.unsaved')}</button>
    <button type="button" className="quick-chip" aria-pressed={adultOnly} onClick={()=>setAdultOnly(v=>!v)}>18+</button>
-   <button type="button" className="quick-chip" aria-pressed={localMinimum===50} onClick={()=>setLocalMinimum(n=>n===50?0:50)}>50+ chương</button>
+   <button type="button" className="quick-chip" aria-pressed={localMinimum===50} onClick={()=>setLocalMinimum(n=>n===50?0:50)}>{t('library.minChaptersOption',{count:50})}</button>
   </div>
-  {historyGroups.map(g=><section key={g.title}><h2>{g.title}</h2>{grid(g.cards)}</section>)}{(activeFilters>0||!!query.trim())&&local.history.length>0&&!historyGroups.length&&<p className="muted">Không có truyện phù hợp với bộ lọc hiện tại.</p>}{!local.history.length&&<p>Chưa có lịch sử. Đọc truyện hoặc nhập backup để bắt đầu.</p>}
+  {historyGroups.map(g=><section key={g.title}><h2>{g.title}</h2>{grid(g.cards)}</section>)}{(activeFilters>0||!!query.trim())&&local.history.length>0&&!historyGroups.length&&<p className="muted">{t('history.noMatching')}</p>}{!local.history.length&&<p>{t('history.empty')}</p>}
  </>}
  {tab==='bookmarks'&&<>{grid(bookmarkCards)}</>}
  {tab==='explore'&&<DiscoverView visible={p.visible} sources={p.sources} enabledSources={p.enabledSources??EMPTY_STRINGS} localSuggestItems={localSuggestItems} libraryRows={discoverLibraryRows} dismissed={p.dismissed??EMPTY_DISMISSED} dismissedKeys={p.dismissedKeys??EMPTY_STRING_SET} mangaOverrides={p.mangaOverrides} chapterCounts={p.chapterCounts} settings={settings} update={p.update} onOpenDetail={p.openDetail} onOpenSource={p.openSource} onOpenTag={p.onOpenTag} onOpenSourcesTab={p.onOpenSourcesTab??NOOP} onGlobalSearch={p.onGlobalSearch} onOpenAdvancedSearch={p.onOpenAdvancedSearch} onDismissManga={p.onDismissManga??ASYNC_NOOP} onClearDismissed={p.onClearDismissed??ASYNC_NOOP}/>}
  {tab==='sources'&&<><div hidden={!!catalog}><SourcesPanel p={p} states={states} busy={busy} action={action} localSuggestItems={localSuggestItems} topSources={top}/></div>{catalog&&<Explore key={catalog.id} {...p} source={catalog.source} exploreIntent={catalog}/>}</>}
- {tab==='statistics'&&<><dl className="rows">{[['Truyện trong thư viện',new Set(local.favourites.map(r=>r.manga_id)).size],['Truyện trong lịch sử',local.history.length],['Dấu trang',local.bookmarks.reduce((n,g)=>n+g.bookmarks.length,0)],['Nguồn đã bật',local.sources.filter(s=>s.enabled).length],['Quy tắc tẩy ảnh',local.hidden.length]].map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl><h2>Nguồn đọc nhiều</h2><dl className="rows">{top.map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl></>}
+ {tab==='statistics'&&<><dl className="rows">{[[t('stats.libraryManga'),new Set(local.favourites.map(r=>r.manga_id)).size],[t('stats.historyManga'),local.history.length],[t('stats.bookmarks'),local.bookmarks.reduce((n,g)=>n+g.bookmarks.length,0)],[t('stats.enabledSources'),local.sources.filter(s=>s.enabled).length],[t('stats.eraseRules'),local.hidden.length]].map(([k,v])=><div key={String(k)}><dt>{k}</dt><dd>{v}</dd></div>)}</dl><h2>{t('stats.topSources')}</h2><dl className="rows">{top.map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl></>}
  {tab==='settings'&&<div className="settings-split"><nav className="settings-nav" aria-label={tabLabel('settings')}>{settingsGroups.map(([id,labelKey,Icon])=>{const label=t(labelKey);return <button type="button" data-settings-group={id} key={id} aria-label={label} title={label} aria-pressed={settingsGroup===id} onClick={()=>setSettingsGroup(id)}><Icon size={20} aria-hidden="true" focusable="false"/></button>;})}</nav><div className="settings-grid"><section hidden={settingsGroup!=='appearance'} className="section-panel settings-fields"><h2>{t('settings.appearance')}</h2>
    <SegmentedControl label={t('settings.theme')} value={settings.theme_mode} options={[{value:'dark',label:t('settings.themeDark')},{value:'light',label:t('settings.themeLight')}]} onChange={v=>p.update({theme_mode:v})}/>
-   <div className="accent-field"><span className="segmented-label">{t('settings.accent')}</span><div className="accent-swatches" role="group" aria-label={t('settings.accent')}>{([['sky','Xanh trời'],['coral','San hô'],['emerald','Ngọc lục bảo'],['lavender','Oải hương'],['amber','Hổ phách']] as const).map(([id,label])=><button key={id} type="button" data-accent={id} title={label} aria-label={label} aria-pressed={settings.accent_preset===id} onClick={()=>p.update({accent_preset:id})}>{settings.accent_preset===id&&<Check size={16} aria-hidden="true"/>}</button>)}</div></div>
+   <div className="accent-field"><span className="segmented-label">{t('settings.accent')}</span><div className="accent-swatches" role="group" aria-label={t('settings.accent')}>{([['sky',t('accent.sky')],['coral',t('accent.coral')],['emerald',t('accent.emerald')],['lavender',t('accent.lavender')],['amber',t('accent.amber')]] as const).map(([id,label])=><button key={id} type="button" data-accent={id} title={label} aria-label={label} aria-pressed={settings.accent_preset===id} onClick={()=>p.update({accent_preset:id})}>{settings.accent_preset===id&&<Check size={16} aria-hidden="true"/>}</button>)}</div></div>
    <SegmentedControl label={t('settings.layout')} value={settings.view_mode} options={[{value:'grid',label:t('settings.grid')},{value:'list',label:t('settings.list')}]} onChange={v=>p.update({view_mode:v})}/>
    <SegmentedControl label={t('settings.columnsPerRow')} value={String(settings.grid_columns)} options={gridColumnOptions} onChange={v=>p.update({grid_columns:Number(v)})}/>
    <ToggleSwitch checked={settings.show_progress_badge} label={t('settings.showProgressBadge')} onChange={v=>p.update({show_progress_badge:v})}/>
@@ -299,15 +299,15 @@ export const LibraryViews=memo(function LibraryViews(p:Props){
   <section hidden={settingsGroup!=='reader'} className="section-panel"><h2>{t('settings.reader')}</h2><h3>{t('settings.readerDisplay')}</h3><ReaderPreferences section="display" settings={settings} onChange={p.update}/><h3>{t('settings.readerReading')}</h3><ReaderPreferences section="reading" settings={settings} onChange={p.update}/></section>
   <section hidden={settingsGroup!=='shortcuts'} className="section-panel"><h2>{t('settings.shortcuts')}</h2><ShortcutEditor shortcuts={settings.reader_shortcuts} onChange={reader_shortcuts=>p.update({reader_shortcuts})}/></section>
   <section hidden={settingsGroup!=='sync'} className="section-panel settings-fields"><LanSyncSettingsPanel visible={p.visible&&tab==='settings'&&settingsGroup==='sync'} enabled={settings.lan_sync_enabled} onToggle={v=>p.update({lan_sync_enabled:v})} onReload={p.reload}/></section>
-  <section hidden={settingsGroup!=='backup'} className="section-panel"><h2>{t('settings.backup')}</h2><p>{t('settings.backupHint')}</p><div className="toolbar"><button disabled={busy} onClick={()=>void run(async()=>{P(undefined);const path=await open({filters:[{name:'Kotatsu backup',extensions:['zip']}]});if(typeof path==='string')P({path,data:await api.inspectBackup(path)});})}>{t('settings.pickBackup')}</button><button disabled={busy} onClick={()=>void run(async()=>{const path=await save({defaultPath:'kotatsu-desktop.bk.zip'});if(path){await api.exportBackup(path);N('Đã xuất backup. Chỉ chia sẻ tệp với người bạn tin cậy.');}})}>{t('settings.exportBackup')}</button></div>{preview&&<><dl className="rows">{Object.entries(preview.data.sections).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl><button className="primary" disabled={busy} onClick={()=>void run(async()=>{await api.importBackup(preview.path);P(undefined);await Promise.all([p.reload(),p.reloadSettings()]);try{const result=await api.syncErase();N(`Đã nhập backup và đồng bộ ${result.count} quy tắc ảnh.`);}catch(e){E(`Đã nhập backup nhưng chưa đồng bộ tẩy ảnh: ${e}`);}})}>{t('settings.importBackup')}</button></>}</section>
+  <section hidden={settingsGroup!=='backup'} className="section-panel"><h2>{t('settings.backup')}</h2><p>{t('settings.backupHint')}</p><div className="toolbar"><button disabled={busy} onClick={()=>void run(async()=>{P(undefined);const path=await open({filters:[{name:t('backup.dialogName'),extensions:['zip']}]});if(typeof path==='string')P({path,data:await api.inspectBackup(path)});})}>{t('settings.pickBackup')}</button><button disabled={busy} onClick={()=>void run(async()=>{const path=await save({defaultPath:'kotatsu-desktop.bk.zip'});if(path){await api.exportBackup(path);N(t('backup.exportSuccess'));}})}>{t('settings.exportBackup')}</button></div>{preview&&<><dl className="rows">{Object.entries(preview.data.sections).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl><button className="primary" disabled={busy} onClick={()=>void run(async()=>{await api.importBackup(preview.path);P(undefined);await Promise.all([p.reload(),p.reloadSettings()]);try{const result=await api.syncErase();N(t('backup.importSuccess',{count:result.count}));}catch(e){E(t('backup.importSyncWarn',{error:String(e)}));}})}>{t('settings.importBackup')}</button></>}</section>
   <section hidden={settingsGroup!=='updates'} className="section-panel settings-fields">
    <h2>{t('settings.updates')}</h2>
    <p className="muted">{t('settings.updatesHint')}</p>
    <ToggleSwitch checked={settings.auto_check_updates} label={t('settings.autoCheckUpdates')} onChange={v=>p.update({auto_check_updates:v})}/>
    <dl className="rows">
-    <div><dt>{t('settings.currentVersion')}</dt><dd>v{p.updateInfo?.currentVersion??'0.63.0'}</dd></div>
+    <div><dt>{t('settings.currentVersion')}</dt><dd>v{p.updateInfo?.currentVersion??'0.65.0'}</dd></div>
     <div><dt>{t('settings.buildMode')}</dt><dd>{p.updateInfo?.isPortable?t('settings.buildPortable'):t('settings.buildInstaller')}</dd></div>
-    {p.updateCheckedAt&&<div><dt>{t('settings.lastChecked')}</dt><dd>{new Intl.DateTimeFormat(lang==='vi'?'vi-VN':lang==='ja'?'ja-JP':lang==='ko'?'ko-KR':lang==='zh'?'zh-CN':'en-US',{dateStyle:'short',timeStyle:'short'}).format(new Date(p.updateCheckedAt))}</dd></div>}
+    {p.updateCheckedAt&&<div><dt>{t('settings.lastChecked')}</dt><dd>{new Intl.DateTimeFormat(appLocaleTag(lang),{dateStyle:'short',timeStyle:'short'}).format(new Date(p.updateCheckedAt))}</dd></div>}
    </dl>
    <div className="toolbar">
     <button type="button" className="primary" aria-busy={Boolean(p.updateChecking)} disabled={Boolean(p.updateChecking)} onClick={()=>void p.onCheckUpdates?.()}>
@@ -376,12 +376,11 @@ export const LibraryViews=memo(function LibraryViews(p:Props){
  );
 });
 type DraftFilter=Omit<ListFilter,'offset'|'query'>;
-const filterGroups=[['states','Trạng thái'],['contentRatings','Mức nội dung'],['contentTypes','Dạng truyện'],['demographics','Đối tượng']] as const;
-const filterLabels:Record<string,string>={POPULARITY:'Phổ biến',POPULARITY_ASC:'Ít phổ biến',POPULARITY_MONTH:'Phổ biến tháng',POPULARITY_WEEK:'Phổ biến tuần',POPULARITY_TODAY:'Phổ biến hôm nay',CHAPTERS:'Nhiều chương',UPDATED:'Mới cập nhật',UPDATED_ASC:'Cũ nhất',NEWEST:'Mới nhất',NEWEST_ASC:'Cũ nhất',ADDED:'Mới thêm',RATING:'Đánh giá',NAME:'Tên A–Z',ALPHABETICAL:'Tên A–Z',ALPHABETICAL_DESC:'Tên Z–A',ONGOING:'Đang tiến hành',FINISHED:'Hoàn thành',PAUSED:'Tạm dừng',ABANDONED:'Ngừng phát hành',UPCOMING:'Sắp phát hành',RESTRICTED:'Hạn chế',SAFE:'Mọi lứa tuổi',SUGGESTIVE:'Gợi cảm',ADULT:'18+',MANGA:'Manga',MANHWA:'Manhwa',MANHUA:'Manhua',COMICS:'Truyện tranh',NOVEL:'Tiểu thuyết',ONE_SHOT:'Truyện ngắn',OTHER:'Khác',SHOUNEN:'Shōnen',SHOUJO:'Shōjo',SEINEN:'Seinen',JOSEI:'Josei',NONE:'Không phân loại'};
-const vf=(v:string)=>filterLabels[v]??v;
+const filterGroups=[['states','advSearch.status'],['contentRatings','advSearch.rating'],['contentTypes','advSearch.type'],['demographics','explore.demographic']] as const;
 const hasCriteria=(f:DraftFilter)=>!!(f.year||f.yearFrom||f.yearTo||f.originalLocale||f.minChapters||f.tags?.length||f.tagsExclude?.length||f.author||filterGroups.some(([key])=>f[key]?.length));
 const searchText=sourceSearchText;
 function Explore(p:Props&{source:string;exploreIntent:ExploreIntent}){
+ const {t,lang,filterLabel,langLabel}=useI18n();
  const [query,Q]=useState(''),[options,O]=useState<{source:string;data:FilterOptions}>(),[show,V]=useState(false),[filter,F]=useState<DraftFilter>({}),[active,AF]=useState<DraftFilter>({}),[items,I]=useState<MangaSeed[]>([]),[more,M]=useState(false),[busy,B]=useState(false),[error,E]=useState(''),[filterError,FE]=useState(''),[tagSearch,TS]=useState(''),[retryOptions,RO]=useState(0),[note,N]=useState('');
  const [minimum,SM]=useState(''),[sortCount,SC]=useState(false),[chapterDraft,setChapterDraft]=useState({minimum:'',sort:false}),[scanRequested,SQ]=useState(false),[scanPaused,SP]=useState(false),[scanEpoch,SE]=useState(0),[scanRunning,SR]=useState(false),[scanBlocked,SB]=useState(false),[scanFailure,SF]=useState(''),[failures,FS]=useState<ReadonlySet<string>>(new Set());
  const [domainOpen,setDomainOpen]=useState(false);
@@ -541,14 +540,14 @@ function Explore(p:Props&{source:string;exploreIntent:ExploreIntent}){
       const manga=byHandle.get(item.mangaHandle);if(!manga||manga.id!==item.id)continue;
       const key=countKey(manga);seen.add(key);
       if(item.status==='ok'&&item.chaptersCount!==undefined)patch[key]=item.chaptersCount;
-      else {failed.add(key);if(item.status==='blocked'){blocked=true;failure='Nguồn yêu cầu xác minh hoặc giới hạn truy cập. Đã dừng quét.';}else if(item.status==='timeout'&&!failure)failure='Nguồn phản hồi quá chậm. Đã dừng quét.';}
+      else {failed.add(key);if(item.status==='blocked'){blocked=true;failure=t('explore.scanBlockedErr');}else if(item.status==='timeout'&&!failure)failure=t('explore.scanTimeoutErr');}
      }
      for(const m of batch)if(!seen.has(countKey(m)))failed.add(countKey(m));
      if(Object.keys(patch).length)p.rememberCounts(patch);
      FS(new Set(failed));
      if(failure)break;
     }
-   }catch{failure='Không tra được số chương. Đã dừng quét.';}
+   }catch{failure=t('explore.scanFailedErr');}
    finally{if(active()){if(failure){SB(blocked);SF(failure);SP(true);}SR(false);}}
   })();
   return()=>{scanGeneration.current++;SR(false);};
@@ -561,7 +560,7 @@ function Explore(p:Props&{source:string;exploreIntent:ExploreIntent}){
  const validYears=(f:DraftFilter)=>[f.year,f.yearFrom,f.yearTo].every(year=>year===undefined||(Number.isInteger(year)&&year>=1900&&year<=2100))&&(f.yearFrom===undefined||f.yearTo===undefined||f.yearFrom<=f.yearTo);
  const setYear=(field:'year'|'yearFrom'|'yearTo',value:string)=>F(old=>({...old,[field]:value===''?undefined:Number(value)}));
  const apply=(next:DraftFilter,_prefer:'query'|'filter',value=query)=>{
-  if(!validYears(next)){N('Nhập năm từ 1900 đến 2100; năm bắt đầu không được lớn hơn năm kết thúc.');return;}
+  if(!validYears(next)){N(t('explore.invalidYears'));return;}
   N('');
   F(next);Q(value);load(false,{source:p.source,query:value,filter:next});
  };
@@ -585,10 +584,10 @@ function Explore(p:Props&{source:string;exploreIntent:ExploreIntent}){
   return {...old,tags,tagsExclude,tagTitles};
  });
  const chips=[
-  ...(active.year?[{key:'year',label:`Năm ${active.year}`,next:{...active,year:undefined}}]:[]),
-  ...(active.yearFrom||active.yearTo?[{key:'year-range',label:`Năm ${active.yearFrom??'…'}–${active.yearTo??'…'}`,next:{...active,yearFrom:undefined,yearTo:undefined}}]:[]),
-  ...(active.originalLocale?[{key:'locale',label:`Ngôn ngữ gốc: ${languageLabel(active.originalLocale)}`,next:{...active,originalLocale:undefined}}]:[]),
-  ...(active.order?[{key:'sort',label:vf(active.order),next:{...active,order:undefined}}]:[]),...(['tags','tagsExclude',...filterGroups.map(g=>g[0])] as const).flatMap(key=>(active[key]??[]).map(value=>({key:`${key}:${value}`,label:(key==='tagsExclude'?'Loại trừ: ':'')+(active.tagTitles?.[value]??opts?.tags.find(t=>t.key===value)?.title??vf(value)),next:{...active,[key]:active[key]?.filter(v=>v!==value)}})))];
+  ...(active.year?[{key:'year',label:t('explore.yearLabel',{year:active.year}),next:{...active,year:undefined}}]:[]),
+  ...(active.yearFrom||active.yearTo?[{key:'year-range',label:t('explore.yearRangeLabel',{from:active.yearFrom??'…',to:active.yearTo??'…'}),next:{...active,yearFrom:undefined,yearTo:undefined}}]:[]),
+  ...(active.originalLocale?[{key:'locale',label:t('explore.originalLocaleChip',{lang:languageLabel(active.originalLocale,lang)}),next:{...active,originalLocale:undefined}}]:[]),
+  ...(active.order?[{key:'sort',label:filterLabel(active.order),next:{...active,order:undefined}}]:[]),...(['tags','tagsExclude',...filterGroups.map(g=>g[0])] as const).flatMap(key=>(active[key]??[]).map(value=>({key:`${key}:${value}`,label:(key==='tagsExclude'?t('explore.excludePrefix'):'')+(active.tagTitles?.[value]??opts?.tags.find(t=>t.key===value)?.title??filterLabel(value)),next:{...active,[key]:active[key]?.filter(v=>v!==value)}})))];
  const current=p.sources.find(s=>s.name===p.source);
  const exploreCards=useMemo(()=>counts.items.map(m=>({key:m.id,manga:withChapterCount(m,p.chapterCounts),open:()=>p.openDetail(m)})),[counts.items,p.chapterCounts,p.openDetail]);
  if(domainOpen)return <SourceDomainEditor source={p.source} title={current?.title??p.source} onClose={()=>{setDomainOpen(false);requestAnimationFrame(()=>catMenuTrigger.current?.focus());}} onSaved={domains=>{
@@ -597,61 +596,62 @@ function Explore(p:Props&{source:string;exploreIntent:ExploreIntent}){
   const {offset:_,query:word,...activeFilter}=applied.current.filter;
   load(false,{source:p.source,query:word??'',filter:activeFilter});
  }}/>;
- return <><header className="view-topbar catalog-topbar"><div className="topbar-head"><BackTitle title={current?.title??p.source} label="Quay lại danh sách nguồn" onBack={p.onCloseSource} className="catalog-back"/><ThemeToggle settings={p.settings} update={p.update}/></div>
+ return <><header className="view-topbar catalog-topbar"><div className="topbar-head"><BackTitle title={current?.title??p.source} label={t('explore.backToSources')} onBack={p.onCloseSource} className="catalog-back"/><ThemeToggle settings={p.settings} update={p.update}/></div>
    <form className="toolbar compact-search" onSubmit={e=>{e.preventDefault();apply(filter,'query');}}>
-    <input type="search" aria-label="Tìm truyện trong nguồn" placeholder="Tìm truyện trong nguồn…" value={query} onChange={e=>Q(e.target.value)} maxLength={250}/>
-    <SearchSubmit disabled={opts?.capabilities.search===false} label="Tìm trong nguồn"/>
-    <button type="button" className="icon-button catalog-filter-trigger" aria-label={chips.length?`Bộ lọc (${chips.length} đang áp dụng)`:'Bộ lọc'} title="Bộ lọc" aria-expanded={show} data-active-filters={chips.length} onClick={()=>show?V(false):openFilters()}><SlidersHorizontal size={16} aria-hidden="true"/></button>
+    <input type="search" aria-label={t('explore.searchAria')} placeholder={t('explore.searchPlaceholder')} value={query} onChange={e=>Q(e.target.value)} maxLength={250}/>
+    <SearchSubmit disabled={opts?.capabilities.search===false} label={t('explore.searchBtn')}/>
+    <button type="button" className="icon-button catalog-filter-trigger" aria-label={chips.length?t('explore.filtersCountAria',{count:chips.length}):t('explore.filtersTitle')} title={t('explore.filtersTitle')} aria-expanded={show} data-active-filters={chips.length} onClick={()=>show?V(false):openFilters()}><SlidersHorizontal size={16} aria-hidden="true"/></button>
     <div className="library-menu-wrap" ref={catMenuRef} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setCatMenuOpen(false);}}>
-     <button ref={catMenuTrigger} type="button" className="icon-button library-menu-trigger" aria-label="Thêm tùy chọn nguồn" title="Thêm tùy chọn nguồn" aria-haspopup="dialog" aria-expanded={catMenuOpen} data-active-filters={Number(!!nativeMinimum||scanEnabled)} onClick={()=>setCatMenuOpen(v=>!v)}><MoreVertical aria-hidden="true"/></button>
-     {catMenuOpen&&<div className="library-menu-popover" role="dialog" aria-label="Tùy chọn nguồn" onKeyDown={e=>{
+     <button ref={catMenuTrigger} type="button" className="icon-button library-menu-trigger" aria-label={t('explore.moreOptionsAria')} title={t('explore.moreOptionsAria')} aria-haspopup="dialog" aria-expanded={catMenuOpen} data-active-filters={Number(!!nativeMinimum||scanEnabled)} onClick={()=>setCatMenuOpen(v=>!v)}><MoreVertical aria-hidden="true"/></button>
+     {catMenuOpen&&<div className="library-menu-popover" role="dialog" aria-label={t('explore.sourceOptionsAria')} onKeyDown={e=>{
       if(!['ArrowDown','ArrowUp','Home','End'].includes(e.key))return;
       const buttons=Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role=menuitem]:not(:disabled)'));
       const index=buttons.indexOf(document.activeElement as HTMLButtonElement);
       const next=e.key==='Home'?0:e.key==='End'?buttons.length-1:(index+buttons.length+(e.key==='ArrowDown'?1:-1))%buttons.length;
       e.preventDefault();buttons[next]?.focus();
      }}>
-      <SegmentedControl label="Bố cục" value={p.settings.view_mode} options={[{value:'grid',label:'Lưới'},{value:'list',label:'Danh sách'}]} onChange={v=>p.update({view_mode:v})}/>
-      {p.settings.view_mode==='grid'&&<SegmentedControl label="Số ô mỗi hàng" value={String(p.settings.grid_columns)} options={gridColumnOptions} onChange={v=>p.update({grid_columns:Number(v)})}/>}
-      <button type="button" role="menuitem" onClick={()=>{closeCatalogMenu();setDomainOpen(true);}}><Globe size={15} aria-hidden="true"/>Tên miền</button>
-      <button type="button" role="menuitem" onClick={()=>{openFilters();closeCatalogMenu();}}><SlidersHorizontal size={15} aria-hidden="true"/>Lọc theo số chương{nativeMinimum||threshold?` · ${nativeMinimum||threshold}+`:scanEnabled&&sortCount?' · Nhiều nhất':''}</button>
-      <button type="button" role="menuitem" title="Mở ngẫu nhiên trong kết quả đã tải" disabled={busy||!counts.items.length} onClick={()=>{closeCatalogMenu();const item=counts.items[Math.floor(Math.random()*counts.items.length)];if(item)p.openDetail(item);}}><Shuffle size={15} aria-hidden="true"/>Ngẫu nhiên</button>
+      <SegmentedControl label={t('settings.layout')} value={p.settings.view_mode} options={[{value:'grid',label:t('settings.grid')},{value:'list',label:t('settings.list')}]} onChange={v=>p.update({view_mode:v})}/>
+      {p.settings.view_mode==='grid'&&<SegmentedControl label={t('settings.columnsPerRow')} value={String(p.settings.grid_columns)} options={gridColumnOptions} onChange={v=>p.update({grid_columns:Number(v)})}/>}
+      <button type="button" role="menuitem" onClick={()=>{closeCatalogMenu();setDomainOpen(true);}}><Globe size={15} aria-hidden="true"/>{t('explore.domainBtn')}</button>
+      <button type="button" role="menuitem" onClick={()=>{openFilters();closeCatalogMenu();}}><SlidersHorizontal size={15} aria-hidden="true"/>{t('explore.filterMinChapters')}{nativeMinimum||threshold?` · ${nativeMinimum||threshold}+`:scanEnabled&&sortCount?` · ${filterLabel('CHAPTERS')}`:''}</button>
+      <button type="button" role="menuitem" title={t('explore.randomTooltip')} disabled={busy||!counts.items.length} onClick={()=>{closeCatalogMenu();const item=counts.items[Math.floor(Math.random()*counts.items.length)];if(item)p.openDetail(item);}}><Shuffle size={15} aria-hidden="true"/>{t('sources.random')}</button>
      </div>}
     </div>
    </form></header>
   
-   {(!!nativeMinimum||scanEnabled)&&<section className="chapter-filter" aria-label="Lọc theo số chương">
-    {!!nativeMinimum&&<p role="status" data-native-chapter-filter={nativeMinimum}>Lọc trực tiếp từ web (≥ {nativeMinimum} chương)</p>}
-    {scanEnabled&&<div className="toolbar chapter-scan"><output aria-live="polite" data-chapter-scan={scanRunning?'running':scanPaused?'paused':'idle'}>Đã kiểm tra {counts.checked+counts.unavailable}/{items.length} · {counts.matched} phù hợp{counts.unavailable?` · ${counts.unavailable} chưa xác minh được`:''}{scanFailure?` · ${scanFailure}`:''} · Chỉ tính các trang đã tải</output>
-     {scanRunning?<button type="button" onClick={()=>{scanGeneration.current++;SQ(false);SP(true);SR(false);}}>Dừng quét</button>:<button type="button" disabled={busy||scanBlocked||!counts.pending} onClick={()=>{SP(false);SF('');SQ(true);SE(n=>n+1);}}>Quét trang đã tải</button>}</div>}</section>}
+   {(!!nativeMinimum||scanEnabled)&&<section className="chapter-filter" aria-label={t('explore.filterMinChapters')}>
+    {!!nativeMinimum&&<p role="status" data-native-chapter-filter={nativeMinimum}>{t('explore.nativeMinChapters',{count:nativeMinimum})}</p>}
+    {scanEnabled&&<div className="toolbar chapter-scan"><output aria-live="polite" data-chapter-scan={scanRunning?'running':scanPaused?'paused':'idle'}>{t('explore.scanProgress',{done:counts.checked+counts.unavailable,total:items.length,matched:counts.matched})}{counts.unavailable?t('explore.scanUnavailable',{count:counts.unavailable}):''}{scanFailure?` · ${scanFailure}`:''}{t('explore.scanPageScope')}</output>
+     {scanRunning?<button type="button" onClick={()=>{scanGeneration.current++;SQ(false);SP(true);SR(false);}}>{t('explore.stopScan')}</button>:<button type="button" disabled={busy||scanBlocked||!counts.pending} onClick={()=>{SP(false);SF('');SQ(true);SE(n=>n+1);}}>{t('explore.scanLoaded')}</button>}</div>}</section>}
   {note&&<p role="status" className="muted">{note}</p>}
-  {!!chips.length&&<div className="toolbar active-filter-chips" aria-label="Bộ lọc đang áp dụng">{chips.map(c=><button key={c.key} type="button" className="active-chip" aria-label={`Gỡ lọc ${c.label}`} onClick={()=>apply(c.next,'filter',applied.current.filter.query??'')}>{c.label}<X size={15} aria-hidden="true"/></button>)}<button type="button" onClick={clearFilters}>Xóa tất cả</button></div>}
+  {!!chips.length&&<div className="toolbar active-filter-chips" aria-label={t('explore.activeFiltersAria')}>{chips.map(c=><button key={c.key} type="button" className="active-chip" aria-label={t('explore.removeChipAria',{label:c.label})} onClick={()=>apply(c.next,'filter',applied.current.filter.query??'')}>{c.label}<X size={15} aria-hidden="true"/></button>)}<button type="button" onClick={clearFilters}>{t('explore.clearAllChips')}</button></div>}
   <div className={`explore-split${show?' has-filters':''}`}>
-   {show&&<section className="section-panel explore-filters" aria-label="Bộ lọc truyện">{filterError?<p role="alert">{filterError} {isVerificationError(filterError)&&<VerifyHandoffButton url={sourceUrl} source={p.source}/>} {!(/HTTP (401|403|429)\b/.test(filterError))&&<> <button onClick={()=>RO(n=>n+1)}>Thử lại</button></>}</p>:!opts?<p role="status">Đang tải bộ lọc…</p>:<>
-   {opts.sortOrders.length>1&&<label className="filter-sort">Thứ tự <select aria-label="Thứ tự" value={filter.order??''} onChange={e=>F(prev=>({...prev,order:e.target.value||undefined}))}><option value="">Mặc định{opts.defaultSortOrder?` · ${vf(opts.defaultSortOrder)}`:''}</option>{opts.sortOrders.map(v=><option value={v} key={v}>{vf(v)}</option>)}</select></label>}
-   {!!opts.tags.length&&<fieldset className="filter-group"><legend>Thể loại</legend><input type="search" aria-label="Tìm thể loại" placeholder="Tìm thể loại…" value={tagSearch} onChange={e=>TS(e.target.value)}/>
-   {opts.capabilities.multipleTags===false&&<p className="muted">Nguồn này hỗ trợ chọn một thể loại.</p>}
-   <div className="filter-pills filter-tags">{opts.tags.filter(t=>searchText(t.title).includes(searchText(tagSearch.trim()))).map(t=>{const included=filter.tags?.includes(t.key)??false,excluded=filter.tagsExclude?.includes(t.key)??false;return <span className="filter-tag-pair" key={t.key}><button type="button" className="filter-pill" data-filter-tag={t.key} data-tag-state={included?'include':excluded?'exclude':'off'} aria-pressed={included} onClick={()=>toggleTag(t)}>{included&&<Check aria-hidden="true"/>}{t.title}</button><button type="button" className="filter-exclude" aria-pressed={excluded} aria-label={`Loại trừ ${t.title}`} title={`Loại trừ ${t.title}`} onClick={()=>toggleTag(t,true)}><Minus size={14} aria-hidden="true"/></button></span>;})}</div></fieldset>}
-   {filterGroups.map(([key,label])=>{const choices=(opts[key]?.length?opts[key]:(key==='states'?['ONGOING','FINISHED','PAUSED','UPCOMING']:key==='contentTypes'?['MANGA','MANHWA','MANHUA','COMICS']:key==='contentRatings'?['SAFE','SUGGESTIVE','ADULT']:[]));if(!choices.length)return null;return <fieldset className="filter-group" key={key}><legend>{label}</legend><div className="filter-pills">{choices.map(v=>{const selected=filter[key]?.includes(v)??false;return <button className="filter-pill" type="button" key={v} aria-pressed={selected} onClick={()=>toggle(key,v)}>{selected&&<Check size={14} aria-hidden="true"/>}{vf(v)}</button>;})}</div></fieldset>;})}
-   <label className="filter-sort">Tác giả <input aria-label="Lọc theo tác giả" maxLength={200} value={filter.author??''} onChange={e=>F(prev=>({...prev,author:e.target.value||undefined}))}/></label>
-   <div className="filter-year-range"><label>Từ năm <input type="number" inputMode="numeric" min={1900} max={2100} step={1} value={filter.yearFrom??''} onChange={e=>setYear('yearFrom',e.target.value)}/></label><label>Đến năm <input type="number" inputMode="numeric" min={1900} max={2100} step={1} value={filter.yearTo??''} onChange={e=>setYear('yearTo',e.target.value)}/></label></div>
-    {opts.capabilities.originalLocale&&!!opts.locales?.length&&<label className="filter-sort">Ngôn ngữ gốc <select value={filter.originalLocale??''} onChange={e=>F(old=>({...old,originalLocale:e.target.value||undefined}))}><option value="">Tất cả</option>{opts.locales.map(tag=><option key={tag} value={tag}>{tag==='zh-HK'?'Tiếng Trung (Hồng Kông)':languageLabel(tag)}</option>)}</select></label>}
-    {!validYears(filter)&&<p role="status" className="muted">Nhập năm từ 1900 đến 2100; năm bắt đầu không được lớn hơn năm kết thúc.</p>}
-   <fieldset className="filter-group"><legend>Số chương tối thiểu</legend>
+   {show&&<section className="section-panel explore-filters" aria-label={t('explore.filtersPanelAria')}>{filterError?<p role="alert">{filterError} {isVerificationError(filterError)&&<VerifyHandoffButton url={sourceUrl} source={p.source}/>} {!(/HTTP (401|403|429)\b/.test(filterError))&&<> <button onClick={()=>RO(n=>n+1)}>{t('common.retry')}</button></>}</p>:!opts?<p role="status">{t('explore.loadingFilters')}</p>:<>
+   {opts.sortOrders.length>1&&<label className="filter-sort">{t('explore.sortLabel')} <select aria-label={t('explore.sortLabel')} value={filter.order??''} onChange={e=>F(prev=>({...prev,order:e.target.value||undefined}))}><option value="">{t('explore.sortDefault')}{opts.defaultSortOrder?` · ${filterLabel(opts.defaultSortOrder)}`:''}</option>{opts.sortOrders.map(v=><option value={v} key={v}>{filterLabel(v)}</option>)}</select></label>}
+   {!!opts.tags.length&&<fieldset className="filter-group"><legend>{t('explore.genresLabel')}</legend><input type="search" aria-label={t('explore.genresLabel')} placeholder={t('explore.searchGenresPlaceholder')} value={tagSearch} onChange={e=>TS(e.target.value)}/>
+   {opts.capabilities.multipleTags===false&&<p className="muted">{t('explore.singleTagOnly')}</p>}
+   <div className="filter-pills filter-tags">{opts.tags.filter(t=>searchText(t.title).includes(searchText(tagSearch.trim()))).map(tg=>{const included=filter.tags?.includes(tg.key)??false,excluded=filter.tagsExclude?.includes(tg.key)??false;return <span className="filter-tag-pair" key={tg.key}><button type="button" className="filter-pill" data-filter-tag={tg.key} data-tag-state={included?'include':excluded?'exclude':'off'} aria-pressed={included} onClick={()=>toggleTag(tg)}>{included&&<Check aria-hidden="true"/>}{tg.title}</button><button type="button" className="filter-exclude" aria-pressed={excluded} aria-label={t('explore.excludeTagAria',{tag:tg.title})} title={t('explore.excludeTagAria',{tag:tg.title})} onClick={()=>toggleTag(tg,true)}><Minus size={14} aria-hidden="true"/></button></span>;})}</div></fieldset>}
+   {filterGroups.map(([key,labelKey])=>{const choices=(opts[key]?.length?opts[key]:(key==='states'?['ONGOING','FINISHED','PAUSED','UPCOMING']:key==='contentTypes'?['MANGA','MANHWA','MANHUA','COMICS']:key==='contentRatings'?['SAFE','SUGGESTIVE','ADULT']:[]));if(!choices.length)return null;return <fieldset className="filter-group" key={key}><legend>{t(labelKey)}</legend><div className="filter-pills">{choices.map(v=>{const selected=filter[key]?.includes(v)??false;return <button className="filter-pill" type="button" key={v} aria-pressed={selected} onClick={()=>toggle(key,v)}>{selected&&<Check size={14} aria-hidden="true"/>}{filterLabel(v)}</button>;})}</div></fieldset>;})}
+   <label className="filter-sort">{t('explore.authorLabel')} <input aria-label={t('explore.authorAria')} maxLength={200} value={filter.author??''} onChange={e=>F(prev=>({...prev,author:e.target.value||undefined}))}/></label>
+   <div className="filter-year-range"><label>{t('explore.yearFrom')} <input type="number" inputMode="numeric" min={1900} max={2100} step={1} value={filter.yearFrom??''} onChange={e=>setYear('yearFrom',e.target.value)}/></label><label>{t('explore.yearTo')} <input type="number" inputMode="numeric" min={1900} max={2100} step={1} value={filter.yearTo??''} onChange={e=>setYear('yearTo',e.target.value)}/></label></div>
+    {opts.capabilities.originalLocale&&!!opts.locales?.length&&<label className="filter-sort">{t('explore.originalLocale')} <select value={filter.originalLocale??''} onChange={e=>F(old=>({...old,originalLocale:e.target.value||undefined}))}><option value="">{t('common.all')}</option>{opts.locales.map(tag=><option key={tag} value={tag}>{tag==='zh-HK'?t('explore.zhHkLabel'):languageLabel(tag,lang)}</option>)}</select></label>}
+    {!validYears(filter)&&<p role="status" className="muted">{t('explore.invalidYears')}</p>}
+   <fieldset className="filter-group"><legend>{t('filter.minChapters')}</legend>
     {nativeCount?<div className="chapter-presets">{(opts.nativeChapterPresets??[]).map(n=>{const selected=filter.minChapters===n;return <button type="button" className="filter-pill" key={n} aria-pressed={selected} onClick={()=>F(old=>({...old,minChapters:old.minChapters===n?undefined:n}))}>{selected&&<Check size={14} aria-hidden="true"/>}{n}+</button>;})}</div>:<div className="chapter-local">
-     <p className="muted">Lọc số chương trong ứng dụng trên các truyện đã tải.</p>
-     <label className="filter-sort">Số chương tối thiểu <input type="number" aria-label="Số chương tối thiểu" min={0} max={100000} step={1} placeholder="0" value={chapterDraft.minimum} onChange={e=>setChapterDraft({...chapterDraft,minimum:e.target.value})}/></label>
-     <div className="chapter-presets" aria-label="Ngưỡng có sẵn">{CHAPTER_PRESETS.filter(n=>n>0).map(n=>{const selected=parseMinChapters(chapterDraft.minimum)===n;return <button type="button" className="filter-pill" key={n} aria-pressed={selected} onClick={()=>setChapterDraft({...chapterDraft,minimum:selected?'':String(n)})}>{selected&&<Check size={14} aria-hidden="true"/>}{n}+</button>;})}</div>
-     <ToggleSwitch checked={chapterDraft.sort} label="Sắp xếp nhiều chương nhất" onChange={v=>setChapterDraft({...chapterDraft,sort:v})}/>
+     <p className="muted">{t('explore.localChapterHint')}</p>
+     <label className="filter-sort">{t('filter.minChapters')} <input type="number" aria-label={t('filter.minChapters')} min={0} max={100000} step={1} placeholder="0" value={chapterDraft.minimum} onChange={e=>setChapterDraft({...chapterDraft,minimum:e.target.value})}/></label>
+     <div className="chapter-presets" aria-label={t('explore.presetsAria')}>{CHAPTER_PRESETS.filter(n=>n>0).map(n=>{const selected=parseMinChapters(chapterDraft.minimum)===n;return <button type="button" className="filter-pill" key={n} aria-pressed={selected} onClick={()=>setChapterDraft({...chapterDraft,minimum:selected?'':String(n)})}>{selected&&<Check aria-hidden="true"/>}{n}+</button>;})}</div>
+     <ToggleSwitch checked={chapterDraft.sort} label={t('explore.sortMostChapters')} onChange={v=>setChapterDraft({...chapterDraft,sort:v})}/>
     </div>}
    </fieldset>
-   <div className="toolbar filter-actions"><button type="button" className="primary" disabled={!validYears(filter)} onClick={commitFilters}>Áp dụng</button><button type="button" onClick={clearFilters}>Xóa bộ lọc</button></div></>}
+   <div className="toolbar filter-actions"><button type="button" className="primary" disabled={!validYears(filter)} onClick={commitFilters}>{t('common.apply')}</button><button type="button" onClick={clearFilters}>{t('advSearch.clearFilters')}</button></div></>}
    </section>}
-  <div className="explore-results" ref={resultsWrapRef}>{busy&&!items.length&&<p role="status">Đang tải truyện…</p>}{error&&!items.length&&<p role="alert" className="error">{error} {isVerificationError(error)&&<VerifyHandoffButton url={sourceUrl} source={p.source}/>} {!(/HTTP (401|403|429)\b/.test(error))&&<button onClick={()=>{const {offset:_,query:word,...f}=applied.current.filter;load(false,{source:p.source,query:word??'',filter:f});}}>Thử lại</button>}</p>}{!busy&&!error&&!items.length&&<p>Nguồn không trả về truyện phù hợp.</p>}
- <MangaGrid cards={exploreCards} mode={p.settings.view_mode} density={p.settings.grid_density} columns={p.settings.grid_columns} showChaptersBadge={p.settings.show_chapters_badge} showNsfwBadge={p.settings.show_nsfw_badge}/><div className="explore-tail" ref={tail}>{scanEnabled&&items.length>0&&!counts.items.length&&!busy&&!scanRunning&&<p>Chưa có truyện đã xác minh đạt ngưỡng.</p>}{items.length>0&&(error?<p role="alert">{/HTTP 403\b/.test(error)?"Nguồn chặn yêu cầu từ ứng dụng (HTTP 403) ở trang tiếp theo.":error} {isVerificationError(error)&&<VerifyHandoffButton url={sourceUrl} source={p.source}/>} {(/HTTP (401|403|429)\b/.test(error))?<span>Vẫn giữ các truyện đã tải.</span>:<button onClick={()=>load(true)}>Thử lại</button>}</p>:busy?<p role="status" className="explore-loading-more">Đang tải thêm truyện…</p>:!more?<p>Đã xem hết kết quả.</p>:null)}</div></div></div></>;
+  <div className="explore-results" ref={resultsWrapRef}>{busy&&!items.length&&<p role="status">{t('explore.loadingManga')}</p>}{error&&!items.length&&<p role="alert" className="error">{error} {isVerificationError(error)&&<VerifyHandoffButton url={sourceUrl} source={p.source}/>} {!(/HTTP (401|403|429)\b/.test(error))&&<button onClick={()=>{const {offset:_,query:word,...f}=applied.current.filter;load(false,{source:p.source,query:word??'',filter:f});}}>{t('common.retry')}</button>}</p>}{!busy&&!error&&!items.length&&<p>{t('explore.noResults')}</p>}
+ <MangaGrid cards={exploreCards} mode={p.settings.view_mode} density={p.settings.grid_density} columns={p.settings.grid_columns} showChaptersBadge={p.settings.show_chapters_badge} showNsfwBadge={p.settings.show_nsfw_badge}/><div className="explore-tail" ref={tail}>{scanEnabled&&items.length>0&&!counts.items.length&&!busy&&!scanRunning&&<p>{t('explore.noVerifiedThreshold')}</p>}{items.length>0&&(error?<p role="alert">{/HTTP 403\b/.test(error)?t('explore.blockedNextPage'):error} {isVerificationError(error)&&<VerifyHandoffButton url={sourceUrl} source={p.source}/>} {(/HTTP (401|403|429)\b/.test(error))?<span>{t('explore.keptLoaded')}</span>:<button onClick={()=>load(true)}>{t('common.retry')}</button>}</p>:busy?<p role="status" className="explore-loading-more">{t('explore.loadingMore')}</p>:!more?<p>{t('explore.endOfResults')}</p>:null)}</div></div></div></>;
 }
 
 function SourceDomainEditor({source,title,onClose,onSaved}:{source:string;title:string;onClose:()=>void;onSaved:(domains:Record<string,SourceDomainOverride>)=>void}){
+ const {t}=useI18n();
  const [info,setInfo]=useState<SourceDomainInfo>(),[input,setInput]=useState(''),[suffixInput,setSuffixInput]=useState(''),[error,setError]=useState(''),[saving,setSaving]=useState(false),[attempt,setAttempt]=useState(0);
  const back=useRef<HTMLButtonElement>(null);
  useEffect(()=>{let alive=true;back.current?.focus();void api.sourceDomain(source).then(value=>{if(alive){setInfo(value);setInput(value.domain);setSuffixInput(value.customSuffix??'');}},e=>{if(alive)setError(String(e));});return()=>{alive=false;};},[source,attempt]);
@@ -665,24 +665,24 @@ function SourceDomainEditor({source,title,onClose,onSaved}:{source:string;title:
   setSaving(true);setError('');
   try{onSaved(await api.setSourceDomain(source,domain,suffix));}catch(e){setError(String(e));setSaving(false);}
  };
- return <section className="source-domain-editor" aria-label="Tên miền nguồn">
-   <div className="source-domain-heading"><div><h2>Tên miền</h2><p>{title}</p></div><button ref={back} type="button" className="icon-button" disabled={saving} aria-label="Đóng thiết lập tên miền" title="Đóng" onClick={onClose}><X size={18}/></button></div>
-   {error&&<p className="error" role="alert">{error} {!info&&<button type="button" onClick={()=>{setError('');setAttempt(n=>n+1);}}>Thử lại</button>}</p>}
-   {!info&&!error&&<p role="status">Đang đọc cấu hình tên miền…</p>}
+ return <section className="source-domain-editor" aria-label={t('domain.aria')}>
+   <div className="source-domain-heading"><div><h2>{t('domain.title')}</h2><p>{title}</p></div><button ref={back} type="button" className="icon-button" disabled={saving} aria-label={t('domain.closeAria')} title={t('common.close')} onClick={onClose}><X size={18}/></button></div>
+   {error&&<p className="error" role="alert">{error} {!info&&<button type="button" onClick={()=>{setError('');setAttempt(n=>n+1);}}>{t('common.retry')}</button>}</p>}
+   {!info&&!error&&<p role="status">{t('domain.loadingConfig')}</p>}
    {info&&<form className="source-domain-form" onSubmit={e=>{e.preventDefault();if(valid&&suffixOk)void save(nextDomain,suffix);}}>
-    <dl><div><dt>Đang dùng</dt><dd>{info.domain}{info.customSuffix??''}</dd></div><div><dt>Mặc định</dt><dd>{info.defaultDomain}</dd></div></dl>
-    {info.presetDomains.length>0&&<label>Tên miền có sẵn<select value={info.presetDomains.includes(input)?input:''} disabled={saving} onChange={e=>{if(e.target.value)setInput(e.target.value);}}><option value="">Nhập thủ công</option>{[...new Set(info.presetDomains)].map(domain=><option key={domain}>{domain}</option>)}</select></label>}
-    <label>Tên miền thủ công<input value={input} maxLength={520} spellCheck={false} autoComplete="off" disabled={saving} onChange={e=>setInput(e.target.value)} onBlur={()=>{if(valid&&pasted.suffix!==undefined){setInput(valid);setSuffixInput(pasted.suffix);}}} aria-invalid={!!input&&!valid}/></label>
-    <label>Hậu tố trang bắt đầu (tùy chọn)<input value={suffixInput} maxLength={256} placeholder="Ví dụ: /?page=1" spellCheck={false} autoComplete="off" disabled={saving} onChange={e=>setSuffixInput(e.target.value)} aria-invalid={!suffixOk}/></label>
-     <p className="muted">Hậu tố chỉ dùng khi tải trang đầu của danh sách. Để trống để nguồn dùng địa chỉ mặc định.</p>
-     {!suffixOk&&<p role="status">Nhập hậu tố bắt đầu bằng / hoặc ?, không nhập cả tên miền.</p>}
-    <div className="toolbar"><button className="primary" disabled={saving||!valid||!suffixOk||(nextDomain===info.customDomain&&suffix===info.customSuffix)}>{saving?'Đang lưu…':'Lưu'}</button><button type="button" disabled={saving||!(info.customDomain||info.customSuffix)} onClick={()=>void save(null,null)}>Đặt về mặc định</button></div>
+    <dl><div><dt>{t('domain.current')}</dt><dd>{info.domain}{info.customSuffix??''}</dd></div><div><dt>{t('domain.default')}</dt><dd>{info.defaultDomain}</dd></div></dl>
+    {info.presetDomains.length>0&&<label>{t('domain.presets')}<select value={info.presetDomains.includes(input)?input:''} disabled={saving} onChange={e=>{if(e.target.value)setInput(e.target.value);}}><option value="">{t('domain.manualEntry')}</option>{[...new Set(info.presetDomains)].map(domain=><option key={domain}>{domain}</option>)}</select></label>}
+    <label>{t('domain.manualLabel')}<input value={input} maxLength={520} spellCheck={false} autoComplete="off" disabled={saving} onChange={e=>setInput(e.target.value)} onBlur={()=>{if(valid&&pasted.suffix!==undefined){setInput(valid);setSuffixInput(pasted.suffix);}}} aria-invalid={!!input&&!valid}/></label>
+    <label>{t('domain.suffixLabel')}<input value={suffixInput} maxLength={256} placeholder={t('domain.suffixPlaceholder')} spellCheck={false} autoComplete="off" disabled={saving} onChange={e=>setSuffixInput(e.target.value)} aria-invalid={!suffixOk}/></label>
+     <p className="muted">{t('domain.suffixHint')}</p>
+     {!suffixOk&&<p role="status">{t('domain.suffixInvalid')}</p>}
+    <div className="toolbar"><button className="primary" disabled={saving||!valid||!suffixOk||(nextDomain===info.customDomain&&suffix===info.customSuffix)}>{saving?t('common.saving'):t('common.save')}</button><button type="button" disabled={saving||!(info.customDomain||info.customSuffix)} onClick={()=>void save(null,null)}>{t('domain.resetDefault')}</button></div>
    </form>}
   </section>;
 }
-const sourceTypes=['Manga','Manhwa','Manhua','Hentai','Comics','Khác'] as const;
+const sourceTypes=['Manga','Manhwa','Manhua','Hentai','Comics','OTHER'] as const;
 function sourceType(source:Source):typeof sourceTypes[number]{
- switch(source.contentType){case 'MANGA':return 'Manga';case 'MANHWA':return 'Manhwa';case 'MANHUA':return 'Manhua';case 'COMICS':return 'Comics';case 'HENTAI':case 'DOUJINSHI':case 'ARTIST_CG':case 'GAME_CG':return 'Hentai';default:return 'Khác';}
+ switch(source.contentType){case 'MANGA':return 'Manga';case 'MANHWA':return 'Manhwa';case 'MANHUA':return 'Manhua';case 'COMICS':return 'Comics';case 'HENTAI':case 'DOUJINSHI':case 'ARTIST_CG':case 'GAME_CG':return 'Hentai';default:return 'OTHER';}
 }
 function SourcesPanel({p,states,busy,action,localSuggestItems,topSources}:{p:Props;states:Map<string,SourceState>;busy:boolean;action:(fn:()=>Promise<unknown>)=>void;localSuggestItems:MangaSeed[];topSources:[string,number][]}){
  const {t,lang,langLabel}=useI18n();
@@ -716,7 +716,7 @@ function SourcesPanel({p,states,busy,action,localSuggestItems,topSources}:{p:Pro
  const probeBatch=async()=>{
   if(probe?.active)return;
   const targets=(catalog?catalogRows:enabledRows).filter(s=>!s.isBroken&&!isKnownProtected(s,p.sourceHealth)).sort((a,b)=>(p.sourceHealth[a.name]?.checkedAt??0)-(p.sourceHealth[b.name]?.checkedAt??0)).slice(0,20);
-  if(!targets.length){setMessage('Không có nguồn phù hợp để kiểm tra.');return;}
+  if(!targets.length){setMessage(t('sources.noProbeTargets'));return;}
   setMessage('');const id=++generation.current,total=targets.length;let done=0;setProbe({done,total,active:true});
   try{for(let i=0;i<total&&id===generation.current;i+=5){
    const checkedAt=Date.now(),{results}=await api.probeSources(targets.slice(i,i+5).map(s=>s.name));
@@ -741,29 +741,29 @@ function SourcesPanel({p,states,busy,action,localSuggestItems,topSources}:{p:Pro
   const s=pool[Math.floor(Math.random()*pool.length)];
   if(s)p.openSource(s.name);
  };
- const rows=(items:Source[],directory:boolean)=><ul className="source-catalog-rows" aria-label={directory?'Danh mục nguồn':'Quản lý nguồn đã bật'}>{items.map(s=>{
-  const state=states.get(s.name),checked=state?.enabled===true,health=p.sourceHealth[s.name];
+ const rows=(items:Source[],directory:boolean)=><ul className="source-catalog-rows" aria-label={directory?t('sources.catalogAria'):t('sources.manageAria')}>{items.map(s=>{
+  const state=states.get(s.name),checked=state?.enabled===true,health=p.sourceHealth[s.name],typeLabel=sourceType(s)==='OTHER'?t('explore.typeOther'):sourceType(s);
   return <li key={s.name} data-source={s.name} data-source-locale={sourceLanguage(s.locale)} data-health={health?.status??'unknown'}>
-    <button type="button" className="source-catalog-open" title={s.title} onClick={()=>p.openSource(s.name)}><SourceFavicon source={s.name} title={s.title} size="md"/><span><strong>{s.title}</strong><small>{sourceType(s)} · {langLabel(sourceLanguage(s.locale))}</small></span></button>
+    <button type="button" className="source-catalog-open" title={s.title} onClick={()=>p.openSource(s.name)}><SourceFavicon source={s.name} title={s.title} size="md"/><span><strong>{s.title}</strong><small>{typeLabel} · {langLabel(sourceLanguage(s.locale))}</small></span></button>
     <div className="source-row-tools">
-     {!directory&&<button type="button" className="icon-button" aria-pressed={!!state?.pinned} aria-label={`Ghim ${s.title}`} title={state?.pinned?'Bỏ ghim':'Ghim'} disabled={busy} onClick={()=>action(()=>api.updateSourceState(s.name,undefined,!state?.pinned))}><Pin size={16}/></button>}
-     <button type="button" className="icon-button" aria-label={`Tên miền ${s.title}`} title={[p.sourceDomains[s.name]?.domain,p.sourceDomains[s.name]?.suffix].filter(Boolean).join('')||'Tên miền'} data-custom-domain={p.sourceDomains[s.name]?.domain} data-custom-suffix={p.sourceDomains[s.name]?.suffix} onClick={e=>openEditor(s,e.currentTarget)}><Globe size={16}/></button>
-     <button type="button" className="icon-button source-enable" aria-pressed={checked} aria-label={`${checked?'Tắt':'Bật'} ${s.title}`} title={checked?'Tắt nguồn':'Bật nguồn'} disabled={busy} onClick={()=>action(()=>api.updateSourceState(s.name,!checked))}>{checked?<Check size={18}/>:<Plus size={18}/>}</button>
+     {!directory&&<button type="button" className="icon-button" aria-pressed={!!state?.pinned} aria-label={t('sources.pinAria',{title:s.title})} title={state?.pinned?t('sources.unpinAction'):t('sources.pinAction')} disabled={busy} onClick={()=>action(()=>api.updateSourceState(s.name,undefined,!state?.pinned))}><Pin size={16}/></button>}
+     <button type="button" className="icon-button" aria-label={t('sources.domainAria',{title:s.title})} title={[p.sourceDomains[s.name]?.domain,p.sourceDomains[s.name]?.suffix].filter(Boolean).join('')||t('domain.title')} data-custom-domain={p.sourceDomains[s.name]?.domain} data-custom-suffix={p.sourceDomains[s.name]?.suffix} onClick={e=>openEditor(s,e.currentTarget)}><Globe size={16}/></button>
+     <button type="button" className="icon-button source-enable" aria-pressed={checked} aria-label={t('sources.toggleAria',{action:checked?t('sources.disableAction'):t('sources.enableAction'),title:s.title})} title={checked?t('sources.disableAction'):t('sources.enableAction')} disabled={busy} onClick={()=>action(()=>api.updateSourceState(s.name,!checked))}>{checked?<Check size={18}/>:<Plus size={18}/>}</button>
     </div>
    </li>;
  })}</ul>;
  if(subView==='bookmarks'){
   const bmGrid=p.local.bookmarks.filter(r=>r.manga);
   return <>
-   <header className="view-topbar"><div className="topbar-head"><BackTitle title="Dấu trang" label="Quay lại nguồn" onBack={()=>setSubView(undefined)} className="source-directory-back"/><ThemeToggle settings={p.settings} update={p.update}/></div></header>
-   {bmGrid.length?<MangaGrid cards={bmGrid.map(r=>({key:r.manga.id,manga:applyMangaOverride(withChapterCount(seed(r.manga),p.chapterCounts),p.mangaOverrides),open:()=>p.openDetail(seed(r.manga)),actions:r.bookmarks.map(b=><div className="toolbar" key={`${b.chapter_id}:${b.page_id}`}><button onClick={()=>p.openDetail(seed(r.manga),{chapterId:b.chapter_id,page:b.page,scroll:b.scroll,fromBookmark:true})}>Trang {b.page+1}</button><button aria-label={`Bỏ dấu trang ${b.page+1}`} disabled={busy} onClick={()=>action(()=>api.removeBookmark(r.manga.id,b.chapter_id,b.page_id,b.page))}>Bỏ</button></div>)}))} mode={p.settings.view_mode} density={p.settings.grid_density} columns={p.settings.grid_columns} showProgressBadge={p.settings.show_progress_badge} showChaptersBadge={p.settings.show_chapters_badge} showNsfwBadge={p.settings.show_nsfw_badge}/>:<p className="muted">Chưa có dấu trang đã lưu.</p>}
+   <header className="view-topbar"><div className="topbar-head"><BackTitle title={t('tab.bookmarks')} label={t('sources.backToSources')} onBack={()=>setSubView(undefined)} className="source-directory-back"/><ThemeToggle settings={p.settings} update={p.update}/></div></header>
+   {bmGrid.length?<MangaGrid cards={bmGrid.map(r=>({key:r.manga.id,manga:applyMangaOverride(withChapterCount(seed(r.manga),p.chapterCounts),p.mangaOverrides),open:()=>p.openDetail(seed(r.manga)),actions:r.bookmarks.map(b=><div className="toolbar" key={`${b.chapter_id}:${b.page_id}`}><button onClick={()=>p.openDetail(seed(r.manga),{chapterId:b.chapter_id,page:b.page,scroll:b.scroll,fromBookmark:true})}>{t('bookmarks.pageBtn',{page:b.page+1})}</button><button aria-label={t('bookmarks.removeAria',{page:b.page+1})} disabled={busy} onClick={()=>action(()=>api.removeBookmark(r.manga.id,b.chapter_id,b.page_id,b.page))}>{t('bookmarks.removeShort')}</button></div>)}))} mode={p.settings.view_mode} density={p.settings.grid_density} columns={p.settings.grid_columns} showProgressBadge={p.settings.show_progress_badge} showChaptersBadge={p.settings.show_chapters_badge} showNsfwBadge={p.settings.show_nsfw_badge}/>:<p className="muted">{t('bookmarks.empty')}</p>}
   </>;
  }
  if(subView==='statistics'){
   return <>
-   <header className="view-topbar"><div className="topbar-head"><BackTitle title="Thống kê" label="Quay lại nguồn" onBack={()=>setSubView(undefined)} className="source-directory-back"/><ThemeToggle settings={p.settings} update={p.update}/></div></header>
-   <dl className="rows">{[['Truyện trong thư viện',new Set(p.local.favourites.map(r=>r.manga_id)).size],['Truyện trong lịch sử',p.local.history.length],['Dấu trang',p.local.bookmarks.reduce((n,g)=>n+g.bookmarks.length,0)],['Nguồn đã bật',p.local.sources.filter(s=>s.enabled).length],['Quy tắc tẩy ảnh',p.local.hidden.length]].map(([k,v])=><div key={String(k)}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
-   <h2>Nguồn đọc nhiều</h2>
+   <header className="view-topbar"><div className="topbar-head"><BackTitle title={t('tab.statistics')} label={t('sources.backToSources')} onBack={()=>setSubView(undefined)} className="source-directory-back"/><ThemeToggle settings={p.settings} update={p.update}/></div></header>
+   <dl className="rows">{[[t('stats.libraryManga'),new Set(p.local.favourites.map(r=>r.manga_id)).size],[t('stats.historyManga'),p.local.history.length],[t('stats.bookmarks'),p.local.bookmarks.reduce((n,g)=>n+g.bookmarks.length,0)],[t('stats.enabledSources'),p.local.sources.filter(s=>s.enabled).length],[t('stats.eraseRules'),p.local.hidden.length]].map(([k,v])=><div key={String(k)}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+   <h2>{t('stats.topSources')}</h2>
    <dl className="rows">{topSources.map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
   </>;
  }
@@ -774,7 +774,7 @@ function SourcesPanel({p,states,busy,action,localSuggestItems,topSources}:{p:Pro
    <div className="source-directory-filters" aria-label={t('sources.catalogTitle')} tabIndex={0}>
     <select aria-label={t('sources.languageAll')} value={locale} onChange={e=>setLocale(e.target.value)}><option value="">{t('sources.languageAll')}</option>{locales.map(l=><option key={l.code} value={l.code}>{l.label}</option>)}</select>
     <select aria-label={t('sources.allStatuses')} value={status} onChange={e=>setStatus(e.target.value)}><option value="all">{t('sources.allStatuses')}</option><option value="ok">{t('sources.statusOk')}</option><option value="enabled">{t('sources.statusEnabled')}</option><option value="new">{t('sources.statusNew')}</option></select>
-    {sourceTypes.map(type=><button key={type} type="button" aria-pressed={kind===type} onClick={()=>setKind(kind===type?'':type)}>{type}</button>)}
+    {sourceTypes.map(type=><button key={type} type="button" aria-pressed={kind===type} onClick={()=>setKind(kind===type?'':type)}>{type==='OTHER'?t('explore.typeOther'):type}</button>)}
    </div>
   </header>:<header className="view-topbar">
    <div className="search-suggest-wrap"><form className="m3-searchbar" onSubmit={e=>{e.preventDefault();submitGlobal(query);}}>
@@ -799,58 +799,62 @@ function SourcesPanel({p,states,busy,action,localSuggestItems,topSources}:{p:Pro
   {catalog?(catalogRows.length?rows(catalogRows,true):<p className="muted">{t('sources.noMatch')}</p>):enabledRows.length?(manage?rows(enabledRows,false):
    <ul className="source-logo-grid" aria-label={t('sources.title')}>{enabledRows.map(s=><li key={s.name}><button type="button" title={s.title} className="source-tile" data-source={s.name} data-source-locale={sourceLanguage(s.locale)} data-health={p.sourceHealth[s.name]?.status??'unknown'} onClick={()=>p.openSource(s.name)}><SourceFavicon source={s.name} title={s.title} size="lg"/><span className="source-tile-title">{states.get(s.name)?.pinned&&<Pin size={11} aria-hidden="true"/>}<span>{s.title}</span></span></button></li>)}</ul>):<p className="muted">{enabled.length?t('sources.noMatch'):t('sources.noEnabled')}</p>}
   </div>
-  {editor&&<SourceDomainEditor key={editor.name} source={editor.name} title={editor.title} onClose={closeEditor} onSaved={domains=>{p.onSourceDomainsChange(domains);setMessage('Đã áp dụng tên miền.');closeEditor();}}/>}
+  {editor&&<SourceDomainEditor key={editor.name} source={editor.name} title={editor.title} onClose={closeEditor} onSaved={domains=>{p.onSourceDomainsChange(domains);setMessage(t('domain.appliedNotice'));closeEditor();}}/>}
  </>;
 }
 
 function LanSyncSettingsPanel({visible,enabled,onToggle,onReload}:{visible:boolean;enabled:boolean;onToggle:(v:boolean)=>void;onReload:()=>Promise<void>}){
+ const {t}=useI18n();
  const [status,setStatus]=useState<import('../types').LanSyncStatus>(),[peerInput,setPeerInput]=useState(''),[busy,setBusy]=useState(false),[msg,setMsg]=useState(''),[err,setErr]=useState('');
  const refresh=async()=>{try{setStatus(await api.lanSyncStatus());}catch(e){setErr(String(e));}};
- useEffect(()=>{if(!visible)return;void refresh();const t=window.setInterval(()=>{void refresh();},3500);return()=>window.clearInterval(t);},[visible]);
+ useEffect(()=>{if(!visible)return;void refresh();const timer=window.setInterval(()=>{void refresh();},3500);return()=>window.clearInterval(timer);},[visible]);
  const runTask=async(fn:()=>Promise<void>)=>{setBusy(true);setErr('');setMsg('');try{await fn();}catch(e){setErr(String(e));}finally{setBusy(false);}};
  return <>
-  <h2>Đồng bộ tiến trình qua Wi-Fi</h2>
-  <p className="muted">Dùng giao thức khám phá mạng nội bộ kiểu LocalSend (UDP 224.0.0.167:53319 &amp; HTTP REST) để đồng bộ tiến trình đọc hai chiều giữa Desktop và Kotatsu Green trên Android cùng Wi-Fi.</p>
-  <ToggleSwitch checked={enabled} label="Tự động đồng bộ qua mạng Wi-Fi" onChange={v=>onToggle(v)}/>
+  <h2>{t('settings.lanSyncTitle')}</h2>
+  <p className="muted">{t('lanSync.desc')}</p>
+  <ToggleSwitch checked={enabled} label={t('settings.lanSyncToggle')} onChange={v=>onToggle(v)}/>
   {err&&<p className="error" role="alert">{err}</p>}
   {msg&&<p role="status">{msg}</p>}
   {status&&<dl className="rows">
-   <div><dt>Thiết bị này</dt><dd>{status.local.alias}</dd></div>
-   <div><dt>Địa chỉ lắng nghe</dt><dd>{status.localIps.length?status.localIps.map(ip=>`${ip}:${status.local.port}`).join(', '):`0.0.0.0:${status.local.port}`}</dd></div>
-   <div><dt>Lịch sử hiện có</dt><dd>{status.local.historyCount} bộ truyện</dd></div>
-   <div><dt>Đồng bộ gần nhất</dt><dd>{status.lastSyncSummary||'Chưa đồng bộ'}</dd></div>
+   <div><dt>{t('lanSync.thisDevice')}</dt><dd>{status.local.alias}</dd></div>
+   <div><dt>{t('lanSync.listenAddr')}</dt><dd>{status.localIps.length?status.localIps.map(ip=>`${ip}:${status.local.port}`).join(', '):`0.0.0.0:${status.local.port}`}</dd></div>
+   <div><dt>{t('lanSync.localHistory')}</dt><dd>{t('lanSync.mangaCount',{count:status.local.historyCount})}</dd></div>
+   <div><dt>{t('lanSync.lastSync')}</dt><dd>{status.lastSyncSummary||t('lanSync.neverSynced')}</dd></div>
   </dl>}
   <div className="toolbar">
-   <button type="button" className="primary" disabled={busy||!enabled} onClick={()=>void runTask(async()=>{const res=await api.lanSyncNow();setStatus(await api.lanSyncStatus());setMsg(res.summary);if(res.applied>0)await onReload();})}>{busy?'Đang quét & đồng bộ…':'Quét & Đồng bộ ngay'}</button>
-   <button type="button" disabled={busy} onClick={()=>void runTask(async()=>{setStatus(await api.lanSyncDiscover());setMsg('Đã gửi gói dò tìm multicast LocalSend.');})}>Quét thiết bị</button>
+   <button type="button" className="primary" disabled={busy||!enabled} onClick={()=>void runTask(async()=>{const res=await api.lanSyncNow();setStatus(await api.lanSyncStatus());setMsg(res.summary);if(res.applied>0)await onReload();})}>{busy?t('lanSync.syncing'):t('settings.lanSyncNow')}</button>
+   <button type="button" disabled={busy} onClick={()=>void runTask(async()=>{setStatus(await api.lanSyncDiscover());setMsg(t('lanSync.multicastSent'));})}>{t('settings.lanSyncScan')}</button>
   </div>
   <form className="toolbar" onSubmit={e=>{e.preventDefault();const clean=peerInput.trim();if(!clean)return;void runTask(async()=>{const next=await api.lanSyncAddPeer(clean);setStatus(next);setPeerInput('');const res=await api.lanSyncNow(clean);setStatus(await api.lanSyncStatus());setMsg(res.summary);if(res.applied>0)await onReload();});}}>
-   <input aria-label="Địa chỉ IP thiết bị Android" placeholder="Thêm IP thủ công (vd: 192.168.1.25 hoặc 127.0.0.1:53319)" value={peerInput} onChange={e=>setPeerInput(e.target.value)} maxLength={128}/>
-   <button type="submit" disabled={busy||!peerInput.trim()}>Thêm &amp; Đồng bộ</button>
+   <input aria-label={t('lanSync.peerIpAria')} placeholder={t('lanSync.peerIpPlaceholder')} value={peerInput} onChange={e=>setPeerInput(e.target.value)} maxLength={128}/>
+   <button type="submit" disabled={busy||!peerInput.trim()}>{t('lanSync.addAndSync')}</button>
   </form>
-  <h3>Thiết bị phát hiện được</h3>
-  {status?.peers.length?<ul className="source-catalog-rows" aria-label="Thiết bị đồng bộ Wi-Fi">{status.peers.map(peer=>{
+  <h3>{t('lanSync.discoveredHeading')}</h3>
+  {status?.peers.length?<ul className="source-catalog-rows" aria-label={t('lanSync.listAria')}>{status.peers.map(peer=>{
    const addr=peer.ip?`${peer.ip}:${peer.port}`:peer.fingerprint;
    return <li key={peer.fingerprint+'@'+addr}>
-    <div className="source-catalog-open"><span><strong>{peer.alias}</strong><small>{peer.deviceModel} · {addr} · {peer.historyCount} truyện</small></span></div>
+    <div className="source-catalog-open"><span><strong>{peer.alias}</strong><small>{peer.deviceModel} · {addr} · {t('lanSync.mangaCount',{count:peer.historyCount})}</small></span></div>
     <div className="source-row-tools">
-     <button type="button" disabled={busy||!enabled||!peer.ip} onClick={()=>void runTask(async()=>{const res=await api.lanSyncNow(`${peer.ip}:${peer.port}`);setStatus(await api.lanSyncStatus());setMsg(res.summary);if(res.applied>0)await onReload();})}>Đồng bộ</button>
-     {peer.manual&&peer.ip&&<button type="button" disabled={busy} onClick={()=>void runTask(async()=>{setStatus(await api.lanSyncRemovePeer(`${peer.ip}:${peer.port}`));})}>Xóa</button>}
+     <button type="button" disabled={busy||!enabled||!peer.ip} onClick={()=>void runTask(async()=>{const res=await api.lanSyncNow(`${peer.ip}:${peer.port}`);setStatus(await api.lanSyncStatus());setMsg(res.summary);if(res.applied>0)await onReload();})}>{t('lanSync.syncBtn')}</button>
+     {peer.manual&&peer.ip&&<button type="button" disabled={busy} onClick={()=>void runTask(async()=>{setStatus(await api.lanSyncRemovePeer(`${peer.ip}:${peer.port}`));})}>{t('favourites.delete')}</button>}
     </div>
    </li>;
-  })}</ul>:<p className="muted">Chưa thấy thiết bị Kotatsu Green nào đang bật trên cùng Wi-Fi.</p>}
+  })}</ul>:<p className="muted">{t('lanSync.emptyPeers')}</p>}
  </>;
 }
 
 export function ThemeToggle({settings,update}:Pick<Props,'settings'|'update'>){
- const dark=settings.theme_mode==='dark',label=dark?'Giao diện sáng':'Giao diện tối';
+ const {t}=useI18n();
+ const dark=settings.theme_mode==='dark',label=dark?t('nav.lightTheme'):t('nav.darkTheme');
  return <button type="button" className="theme-toggle icon-button" title={label} aria-label={label} onClick={()=>update({theme_mode:dark?'light':'dark'})}>{dark?<Sun/>:<Moon/>}</button>;
 }
 function BackTitle({title,label,onBack,className}:{title:string;label:string;onBack:()=>void;className:string}){
  return <div className="topbar-back-group"><button type="button" className={`icon-button ${className}`} aria-label={label} title={label} onClick={onBack}><ArrowLeft aria-hidden="true"/></button><h1 title={title}>{title}</h1></div>;
 }
-function SearchSubmit({disabled,label='Tìm trên tất cả nguồn'}:{disabled:boolean;label?:string}){
- return <button type="submit" className="icon-button search-submit" aria-label={label} title={label} disabled={disabled}><Search size={16} aria-hidden="true"/></button>;
+function SearchSubmit({disabled,label}:{disabled:boolean;label?:string}){
+ const {t}=useI18n();
+ const ariaLabel=label??t('globalSearch.allSourcesSubmit');
+ return <button type="submit" className="icon-button search-submit" aria-label={ariaLabel} title={ariaLabel} disabled={disabled}><Search size={16} aria-hidden="true"/></button>;
 }
 function isKnownProtected(source:Source,health:SourceHealthMap){
  return health[source.name]?.status==='protected';
@@ -963,7 +967,7 @@ export function GlobalSearchView(p:GlobalProps){
     }
     publish(result);
    })));
-  }catch{if(live())E('Không tải được lượt tìm tiếp theo. Các kết quả đã tải được giữ lại.');}
+  }catch{if(live())E(t('globalSearch.nextBatchFailed'));}
   finally{if(live())B(false);}
  };
  const poolStats=useMemo(()=>{
@@ -974,7 +978,7 @@ export function GlobalSearchView(p:GlobalProps){
  const run=(input:string,next?:{lang?:string;enabledOnly?:boolean;working?:boolean;adult?:boolean;hideErrors?:boolean;filter?:GlobalAdvFilter})=>{
   const clean=input.trim();
   const adv=next?.filter??draftFilter;
-  if(!validGlobalYears(adv)){E('Nhập năm từ 1900 đến 2100.');return;}
+  if(!validGlobalYears(adv)){E(t('globalSearch.invalidYears'));return;}
   if((!clean&&!hasAdvCriteria(adv))||!activeSources.length)return;
   if(clean)recordRecentQuery(clean);
   const effLang=next?.lang!==undefined?next.lang:lang;
@@ -1109,7 +1113,7 @@ export function GlobalSearchView(p:GlobalProps){
   {error&&<p role="alert" className="error">{error}</p>}
   {progress?<><div className="global-status-wrap"><div className="global-progress-track" hidden={!busy}><div className="global-progress-fill" style={{width:`${progress.total?Math.round(progress.done/progress.total*100):0}%`}}/></div><div className="global-status-row"><p className="global-summary" data-state={busy?'running':stopped?'stopped':error?'error':'done'} data-done={progress.done} data-total={progress.total} role="status">{busy?`${progress.done}/${progress.total} · ${progress.matched}`:`${progress.matched} / ${progress.total}${lang?` · ${langLabel(lang)}`:` · ${t('advSearch.allLanguages')}`}`}</p>{!busy&&!stopped&&remainingPool.length>0&&<button type="button" className="global-expand-btn" onClick={continueRemaining}>+ {t('advSearch.expandMore',{count:Math.min(GLOBAL_BATCH_SIZE,remainingPool.length)})} ({remainingPool.length})</button>}</div></div>
    {localMatches.length>0&&<section className="global-group global-local-group"><header className="global-group-head"><div className="global-group-copy"><h2>{t('tab.history')} &amp; {t('tab.favourites')}</h2><small>{localMatches.length}</small></div></header><div className="global-shelf"><MangaGrid density="compact" showChaptersBadge={p.settings.show_chapters_badge} showNsfwBadge={p.settings.show_nsfw_badge} cards={localMatches.map(item=>({key:`${item.source}:${item.id}`,manga:withChapterCount(item,p.chapterCounts),open:()=>p.onOpenDetail(item)}))}/></div></section>}
-   {!progress.groups.length&&!localMatches.length&&!busy&&!error&&<p className="muted">{stopped?'Chưa có kết quả trước khi dừng.':progress.total?'Chưa có truyện phù hợp.':'Không có nguồn phù hợp với phạm vi tìm.'}</p>}
+   {!progress.groups.length&&!localMatches.length&&!busy&&!error&&<p className="muted">{stopped?t('globalSearch.stoppedEmpty'):progress.total?t('globalSearch.noResults'):t('globalSearch.noPoolSources')}</p>}
    {progress.groups.map(group=><section className="global-group" data-source={group.source} key={group.source}><header className="global-group-head"><button type="button" className="global-group-title" onClick={()=>p.onOpenSource(group.source)}><SourceFavicon source={group.source} title={group.title} size="md"/><span className="global-group-copy"><h2>{group.title}</h2><small>{langLabel(sourceLanguage(group.locale))} · {group.items.length}</small></span></button><button type="button" className="global-open-source" onClick={()=>p.onOpenSource(group.source)}>{t('common.all')}</button></header>
     <div className="global-shelf"><MangaGrid density="compact" showChaptersBadge={p.settings.show_chapters_badge} showNsfwBadge={p.settings.show_nsfw_badge} cards={group.items.map(item=>({key:item.id,manga:withChapterCount(item,p.chapterCounts),open:()=>p.onOpenDetail(item)}))}/></div></section>)}
   </>:<p role="status" className="muted">{t('advSearch.noQueryOrFilter')}</p>}
