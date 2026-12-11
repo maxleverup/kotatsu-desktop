@@ -7,7 +7,7 @@
 **[Kotatsu Desktop](https://github.com/maxleverup/kotatsu-desktop) is a free and open-source Windows manga reader from the
 Kotatsu Green project, featuring built-in online sources and automatic Wi-Fi sync with the Kotatsu Green Android app.**
 
-![Windows 10/11](https://img.shields.io/badge/windows-10%20%7C%2011%20x64-0078d4) [![Release v0.65.0](https://img.shields.io/badge/release-v0.65.0-brightgreen)](https://github.com/maxleverup/kotatsu-desktop/releases/tag/v0.65.0) [![Kotatsu Green APK](https://img.shields.io/badge/companion-Kotatsu%20Green%20APK-3ddc84)](https://github.com/maxleverup/kotatsu-desktop/releases/tag/v0.65.0) [![License: GPLv3](https://img.shields.io/badge/license-GPLv3-blue)](http://www.gnu.org/licenses/gpl-3.0.en.html)
+![Windows 10/11](https://img.shields.io/badge/windows-10%20%7C%2011%20x64-0078d4) [![Release v0.66.0](https://img.shields.io/badge/release-v0.66.0-brightgreen)](https://github.com/maxleverup/kotatsu-desktop/releases/tag/v0.66.0) [![Kotatsu Green APK](https://img.shields.io/badge/companion-Kotatsu%20Green%20APK-3ddc84)](https://github.com/maxleverup/kotatsu-desktop/releases/tag/v0.66.0) [![License: GPLv3](https://img.shields.io/badge/license-GPLv3-blue)](http://www.gnu.org/licenses/gpl-3.0.en.html)
 
 ### Main Features
 
@@ -16,7 +16,7 @@ Kotatsu Green project, featuring built-in online sources and automatic Wi-Fi syn
 -   **350+ curated online manga sources** across 5 priority UI & catalog languages (English, Vietnamese, Japanese, Korean, Chinese), plus **950+ sources** across 43 languages in Universal Advanced Search — with source pinning, health checks, and automatic mirror switching
 -   **Universal Multilingual Advanced Search & Filters:** search across all working sources regardless of language, with include/exclude genre chips, publication status, content rating, manga type, minimum chapter count, author, release year range, and automatic cross-language genre mapping
 -   **Cursor-Anchored `Ctrl + Scroll` Zoom & Desktop Reader:** hold `Ctrl` + scroll wheel to zoom smoothly right at your mouse pointer without cursor drift (`Ctrl + 0` or click the `%` pill to reset), drag-to-pan while zoomed, `F11` fullscreen anywhere, **Wipe to Erase** scrub gesture to auto-hide ad banners/panels across future chapters, instant *Continue Reading* pre-warm, and a built-in first-run gesture guide
--   **Automatic Wi-Fi LAN Sync:** automatically discover devices and sync reading history and progress over your local Wi-Fi network between Kotatsu Desktop and the companion [Kotatsu Green Android APK](https://github.com/maxleverup/kotatsu-desktop/releases/tag/v0.65.0) — no account or cloud server needed
+-   **Automatic Wi-Fi LAN Sync:** automatically discover devices and sync reading history and progress over your local Wi-Fi network between Kotatsu Desktop and the companion [Kotatsu Green Android APK](https://github.com/maxleverup/kotatsu-desktop/releases/tag/v0.66.0) — no account or cloud server needed
 -   **In-App GitHub Update Checker & Changelog:** checks GitHub Releases automatically or manually from **Settings → Updates**, previews release notes and asset info in a changelog dialog so you can choose *Update Now*, *Later*, or *Skip Version*, and downloads with live progress & SHA256 verification
 -   **Discover & Explore:** *For You* recommendations, *Top Ranked* charts (`Day` / `Week` / `Month`), and full per-source filter browsing
 -   **Source Migration (Alternatives):** replace a manga's source while seamlessly transferring reading history, mapped chapter progress, page & scroll offsets, favorites, and bookmarks
@@ -57,13 +57,13 @@ Kotatsu Green project, featuring built-in online sources and automatic Wi-Fi syn
 
 ### Downloads
 
-Download the latest Windows installer, portable package, and Kotatsu Green Android APK from **[GitHub Releases](https://github.com/maxleverup/kotatsu-desktop/releases/tag/v0.65.0)**:
+Download the latest Windows installer, portable package, and Kotatsu Green Android APK from **[GitHub Releases](https://github.com/maxleverup/kotatsu-desktop/releases/tag/v0.66.0)**:
 
 <div align="left">
 
--   **Windows Installer (`.exe`):** [`KotatsuDesktop-Setup-v65.exe`](https://github.com/maxleverup/kotatsu-desktop/releases/download/v0.65.0/KotatsuDesktop-Setup-v65.exe) — standard installer bundling the desktop app, Java runtime, and parser bridge, with Start Menu & Desktop shortcuts, WebView2 check, and clean uninstaller.
--   **Windows Portable (`.zip`):** [`KotatsuDesktop-Portable.zip`](https://github.com/maxleverup/kotatsu-desktop/releases/download/v0.65.0/KotatsuDesktop-Portable.zip) — extract and run anywhere; stores profile data locally in `data/`.
--   **Kotatsu Green Android (`.apk`):** [`KotatsuGreen-Android-v5.apk`](https://github.com/maxleverup/kotatsu-desktop/releases/download/v0.65.0/KotatsuGreen-Android-v5.apk) — companion Kotatsu Green mobile build with automatic Wi-Fi LAN sync for seamless desktop/mobile reading progress handoff.
+-   **Windows Installer (`.exe`):** [`KotatsuDesktop-Setup-v66.exe`](https://github.com/maxleverup/kotatsu-desktop/releases/download/v0.66.0/KotatsuDesktop-Setup-v66.exe) — standard installer bundling the desktop app, Java runtime, and parser bridge, with Start Menu & Desktop shortcuts, WebView2 check, and clean uninstaller.
+-   **Windows Portable (`.zip`):** [`KotatsuDesktop-Portable.zip`](https://github.com/maxleverup/kotatsu-desktop/releases/download/v0.66.0/KotatsuDesktop-Portable.zip) — extract and run anywhere; stores profile data locally in `data/`.
+-   **Kotatsu Green Android (`.apk`):** [`KotatsuGreen-Android-v5.apk`](https://github.com/maxleverup/kotatsu-desktop/releases/download/v0.66.0/KotatsuGreen-Android-v5.apk) — companion Kotatsu Green mobile build with automatic Wi-Fi LAN sync for seamless desktop/mobile reading progress handoff.
 
 </div>
 

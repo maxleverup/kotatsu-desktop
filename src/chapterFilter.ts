@@ -10,7 +10,8 @@ export const parseMinChapters = (value:string|number) => {
 export const knownCount = (m:MangaSeed,counts:ChapterCounts) => counts[countKey(m)]??m.chaptersCount;
 export const withChapterCount = (m:MangaSeed,counts:ChapterCounts):MangaSeed => ({...m,chaptersCount:knownCount(m,counts)});
 
-const CHAPTER_CACHE_KEY = 'kotatsu.chapterCounts.v1';
+const CHAPTER_CACHE_KEY = 'kotatsu.chapterCounts.v2';
+const LEGACY_CHAPTER_CACHE_KEY = 'kotatsu.chapterCounts.v1';
 const CHAPTER_CACHE_LIMIT = 2500;
 
 function defaultStorage<K extends keyof Storage>(_method:K):Pick<Storage,K>|undefined{
@@ -20,6 +21,9 @@ function defaultStorage<K extends keyof Storage>(_method:K):Pick<Storage,K>|unde
 export function loadCachedChapterCounts(storage?:Pick<Storage,'getItem'>):Record<string,number>{
  try{
   const store=storage??defaultStorage('getItem');
+  if(!storage&&typeof localStorage!=='undefined'){
+   try{localStorage.removeItem(LEGACY_CHAPTER_CACHE_KEY);}catch{/* ignore storage removal errors */}
+  }
   const raw=store?.getItem(CHAPTER_CACHE_KEY);
   if(!raw)return {};
   const parsed=JSON.parse(raw) as unknown;

@@ -2056,11 +2056,28 @@ fun main(args: Array<String>) {
                             if (result.id != manga.id) chapterCounts.put(name, result.id, count)
                         }
                         val tags = result.tags.ifEmpty { manga.tags }
-                        val (catalog, tagsRepaired) = if (cachedEntry != null && (cachedEntry.tagsRepaired || fast)) {
-                            cachedEntry.catalogTags to cachedEntry.tagsRepaired
-                        } else if (!fast && needsDetailTagRepair(tags)) {
+                        val cachedCatalog = filterOptions.get("${activeSnap.generation}:${source.name}")?.availableTags
+                        val (catalog, tagsRepaired) = if (cachedEntry != null && cachedEntry.tagsRepaired) {
+                            cachedEntry.catalogTags to true
+                        } else if (!needsDetailTagRepair(tags)) {
+                            emptySet<MangaTag>() to true
+                        } else if (!cachedCatalog.isNullOrEmpty()) {
+                            cachedCatalog to true
+                        } else if (fast) {
+                            runCatching {
+                                searchWorkers.execute {
+                                    runCatching {
+                                        runBlocking {
+                                            val parserForOpts = context.withDomains(activeSnap).newParserInstance(source)
+                                            loadOptions(source, parserForOpts, activeSnap)
+                                        }
+                                    }
+                                }
+                            }
+                            emptySet<MangaTag>() to false
+                        } else {
                             val optsCatalog = runBlocking {
-                                kotlinx.coroutines.withTimeoutOrNull(800) {
+                                kotlinx.coroutines.withTimeoutOrNull(3500) {
                                     try {
                                         val parserForOpts = activeParser ?: context.withDomains(activeSnap).newParserInstance(source)
                                         loadOptions(source, parserForOpts, activeSnap).availableTags
@@ -2071,9 +2088,7 @@ fun main(args: Array<String>) {
                                     }
                                 }.orEmpty()
                             }
-                            optsCatalog to true
-                        } else {
-                            emptySet<MangaTag>() to !needsDetailTagRepair(tags)
+                            optsCatalog to optsCatalog.isNotEmpty()
                         }
                         if (cachedEntry == null || (!cachedEntry.tagsRepaired && tagsRepaired)) {
                             detailsCache[detailKey] = CachedDetail(result, catalog, tagsRepaired, cachedEntry?.storedAt ?: System.nanoTime())

@@ -277,7 +277,7 @@ test('sortAlternativesClient supports Android BEST_MATCH, MOST_CHAPTERS and CLOS
  assert.equal(sortAlternativesClient(items,'CLOSEST_CHAPTER_COUNT',19)[0].id,'1');
 });
 
-import {buildLocalSuggestions,recordRecentQuery,removeRecentQuery,loadRecentQueries} from '../searchSuggestions.ts';
+import {buildLocalSuggestions,normalizeSearchSuggestPayload,recordRecentQuery,removeRecentQuery,loadRecentQueries} from '../searchSuggestions.ts';
 test('buildLocalSuggestions matches titles, altTitles, tags, deduplicates local items and filters sources',()=>{
  const localItems=[
   {id:'1',source:'TRUYENQQ',title:'Harem Thời Kim Tiền',altTitles:['Gold Time'],authors:['Tác giả A'],tags:[{key:'t1',title:'Harem'}],url:'',publicUrl:''},
@@ -305,6 +305,15 @@ test('buildLocalSuggestions matches titles, altTitles, tags, deduplicates local 
  assert.deepEqual(recordRecentQuery('HAREM',qStorage),['HAREM','Love Quest']);
  assert.deepEqual(removeRecentQuery('love quest',qStorage),['HAREM']);
  assert.deepEqual(loadRecentQueries(qStorage),['HAREM']);
+});
+
+test('normalizeSearchSuggestPayload unwraps wrapped bridge objects and ignores malformed inputs',()=>{
+ const item={id:'42',source:'TRUYENQQ',title:'Love Sample',url:'',publicUrl:''};
+ assert.deepEqual(normalizeSearchSuggestPayload({items:[item]}),[item]);
+ assert.deepEqual(normalizeSearchSuggestPayload([item]),[item]);
+ assert.deepEqual(normalizeSearchSuggestPayload({}),[]);
+ assert.deepEqual(normalizeSearchSuggestPayload(null),[]);
+ assert.deepEqual(normalizeSearchSuggestPayload({items:null}),[]);
 });
 
 import {computeReleaseVelocity,pickDragAxis,stepMomentum} from '../dragScroll.ts';

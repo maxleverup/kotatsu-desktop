@@ -1156,13 +1156,13 @@ internal class ScopedListCaptureInterceptor : Interceptor {
 }
 
 internal object ListResponseChapterExtractor {
-    private val countFirstRegex = Regex("""(?i)(?<![\d.])(\d{1,5})\s*(?:chương|chuong|chapters?|chaps?|episodes?|eps?)\b""")
+    private val countFirstRegex = Regex("""(?i)(?<![\d.,])(\d{1,5})\s*(?:chương|chuong|chapters?|chaps?|episodes?|eps?)\b(?!\s*[-_#:]?\s*\d)""")
     private val labelFirstRegex = Regex("""(?i)\b(?:chapter|chap|chương|chuong|ch\.?|ep\.?|episode|tập|tap)\s*[-_#:]?\s*(\d{1,5})(?:\.\d+)?\b""")
     private val bareFloatOrIntRegex = Regex("""^\s*#?\s*(\d{1,5})(?:\.\d+)?\s*$""")
     private val oneShotRegex = Regex("""(?i)\b(?:oneshot|one[\s-]?shot|truyện\s*ngắn|trọn\s*bộ)\b""")
     private val headingOrTitleSelector = "h1, h2, h3, h4, .title, [class*=manga-title], [class*=book-title], [class*=item-title], [class*=comic-title]"
-    private val timeOrNoiseSelector = "script, style, svg, .time, .date, .post-on, .post-date, .view, .views, .ago, i.time, span.time"
-    private val dedicatedChapterSelector = "li.chapter > a, .latest-chapter a, .hl-name-chap a, .chapter a, .chapters a, .chap_name a, .list-chapter a, .chapter-item a, a[href*=/chap], a[href*=/chuong-], a[href*=chapter-]"
+    private val timeOrNoiseSelector = "script, style, svg, .time, .date, .post-on, .post-date, .view, .views, .ago, i.time, span.time, .text_detail, .more-info, .excerpt, .time-ago, [style*=display:none], [style*='display: none']"
+    private val dedicatedChapterSelector = "li.chapter > a, .latest-chapter a, .last_chapter a, .last-chapter a, .hl-name-chap a, .chapter a, .chapters a, .chap_name a, .list-chapter a, .chapter-item a, a[href*=/chap], a[href*=-chap-], a[href*=/chuong-], a[href*=-chuong-], a[href*=chapter-]"
 
     internal fun normalizePath(raw: String?): String {
         val s = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return ""
@@ -1290,7 +1290,7 @@ internal object ListResponseChapterExtractor {
                 }
             }
             if (bestCount == null) {
-                for (el in clean.select("a[href], [class*=chap], [class*=ep], [class*=badge], figcaption span, span, small, p, li")) {
+                for (el in clean.select("a[href], [class*=chap], [class*=ep], [class*=badge], figcaption span, span, small, p")) {
                     pick(parseCountFromText(el.ownText().ifBlank { el.text() }, allowBareNumber = false))
                 }
             }

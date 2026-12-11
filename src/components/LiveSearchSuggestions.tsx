@@ -5,7 +5,7 @@ import type { MangaSeed, TagItem } from '../types';
 import type { Api, Source } from '../api';
 import { CoverImage } from './CoverImage';
 import { SourceFavicon } from './SourceFavicon';
-import { buildLocalSuggestions, loadRecentQueries, removeRecentQuery } from '../searchSuggestions';
+import { buildLocalSuggestions, loadRecentQueries, normalizeSearchSuggestPayload, removeRecentQuery } from '../searchSuggestions';
 import { useI18n } from '../i18n';
 
 export function LiveSearchSuggestions({
@@ -58,7 +58,7 @@ export function LiveSearchSuggestions({
         .searchSuggest(trimmed, 10)
         .then((items) => {
           if (seqRef.current === seq) {
-            setRemote(items);
+            setRemote(normalizeSearchSuggestPayload(items));
             setLoading(false);
           }
         })
@@ -87,8 +87,9 @@ export function LiveSearchSuggestions({
   const qNorm = trimmed.normalize('NFKC').toLocaleLowerCase(lang);
   const remoteTags: { source: string; tag: TagItem }[] = [];
   const seenTagNames = new Set(matchingTags.map((x) => x.tag.title.normalize('NFKC').toLocaleLowerCase(lang)));
+  const safeRemote = normalizeSearchSuggestPayload(remote);
   if (qNorm) {
-    for (const m of remote) {
+    for (const m of safeRemote) {
       for (const t of m.tags ?? []) {
         const tn = t.title?.normalize('NFKC').trim().toLocaleLowerCase(lang) ?? '';
         if (t.key && tn && tn.includes(qNorm) && !seenTagNames.has(tn)) {
@@ -102,7 +103,7 @@ export function LiveSearchSuggestions({
   }
   const allTags = [...matchingTags, ...remoteTags].slice(0, 8);
   const localKeys = new Set(localManga.map((m) => `${m.source}:${m.id}`));
-  const shelfItems = [...localManga, ...remote.filter((m) => !localKeys.has(`${m.source}:${m.id}`))].slice(0, 12);
+  const shelfItems = [...localManga, ...safeRemote.filter((m) => !localKeys.has(`${m.source}:${m.id}`))].slice(0, 12);
   const filteredRecents = trimmed
     ? recentQueries.filter((r) => r.toLocaleLowerCase(lang).includes(qNorm))
     : recentQueries;

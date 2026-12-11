@@ -6,7 +6,7 @@
 
 **[Kotatsu Desktop](https://github.com/maxleverup/kotatsu-desktop) は Kotatsu Green プロジェクト発の無料・オープンソースな Windows 向けマンガリーダーです。オンラインソース内蔵に加え、Kotatsu Green Android アプリとの自動 Wi-Fi 同期に対応しています。**
 
-![Windows 10/11](https://img.shields.io/badge/windows-10%20%7C%2011%20x64-0078d4) [![Release v0.65.0](https://img.shields.io/badge/release-v0.65.0-brightgreen)](https://github.com/maxleverup/kotatsu-desktop/releases/tag/v0.65.0) [![Kotatsu Green APK](https://img.shields.io/badge/companion-Kotatsu%20Green%20APK-3ddc84)](https://github.com/maxleverup/kotatsu-desktop/releases/tag/v0.65.0) [![License: GPLv3](https://img.shields.io/badge/license-GPLv3-blue)](http://www.gnu.org/licenses/gpl-3.0.en.html)
+![Windows 10/11](https://img.shields.io/badge/windows-10%20%7C%2011%20x64-0078d4) [![Release v0.66.0](https://img.shields.io/badge/release-v0.66.0-brightgreen)](https://github.com/maxleverup/kotatsu-desktop/releases/tag/v0.66.0) [![Kotatsu Green APK](https://img.shields.io/badge/companion-Kotatsu%20Green%20APK-3ddc84)](https://github.com/maxleverup/kotatsu-desktop/releases/tag/v0.66.0) [![License: GPLv3](https://img.shields.io/badge/license-GPLv3-blue)](http://www.gnu.org/licenses/gpl-3.0.en.html)
 
 ### 主な機能
 
@@ -15,7 +15,7 @@
 -   **350 以上の厳選オンラインソース**（5 つの優先言語：英語・ベトナム語・日本語・韓国語・中国語）に加え、詳細横断検索では **43 言語・950 以上のソース**に対応 — ピン留め、死活チェック、自動ミラー切替を備えています
 -   **多言語対応・高度な横断検索＆フィルター：** 言語を問わず稼働中の全ソースを一括検索。ジャンルの選択/除外チップ、連載状態、年齢制限、作品タイプ、最小話数、作者、公開年範囲を指定でき、ジャンル名の言語間マッピングも自動処理します
 -   **カーソル基準 `Ctrl + ホイール` ズーム＆快適リーダー：** `Ctrl` を押しながらホイールを回すとポインタ位置をずらさず滑らかに拡大・縮小（`Ctrl + 0` または `%` バッジでリセット）、拡大中のドラッグ移動、どこでも `F11` フルスクリーン、広告バナーなどを自動非表示にする **Wipe to Erase（横なぞり消去）**、先読み付き「続きを読む」、初回操作ガイドを搭載
--   **自動 Wi-Fi LAN 同期：** 同じローカル Wi-Fi 内の端末を自動検出し、アカウントや外部サーバー不要で Kotatsu Desktop と [Kotatsu Green Android APK](https://github.com/maxleverup/kotatsu-desktop/releases/tag/v0.65.0) 間の閲覧履歴・進捗をリアルタイム同期
+-   **自動 Wi-Fi LAN 同期：** 同じローカル Wi-Fi 内の端末を自動検出し、アカウントや外部サーバー不要で Kotatsu Desktop と [Kotatsu Green Android APK](https://github.com/maxleverup/kotatsu-desktop/releases/tag/v0.66.0) 間の閲覧履歴・進捗をリアルタイム同期
 -   **アプリ内 GitHub 更新チェック＆変更履歴：** **設定 → アップデート** から自動または手動で GitHub Releases を確認し、変更履歴とパッケージ情報を確認したうえで *今すぐ更新* / *あとで* / *このバージョンをスキップ* を選択可能（進捗表示と SHA256 検証付き）
 -   **探索＆カタログ：** 「おすすめ（For You）」、期間別「ランキング（今日 / 今週 / 今月）」、各ソースの詳細フィルター閲覧に対応
 -   **ソース移行（代替ソース）：** 閲覧履歴、対応話数・ページ・スクロール位置の進捗、お気に入り、しおりを保ったまま別ソースへシームレスに移行可能
@@ -56,13 +56,13 @@
 
 ### ダウンロード
 
-最新の Windows インストーラー、ポータブル版、Kotatsu Green Android APK は **[GitHub Releases](https://github.com/maxleverup/kotatsu-desktop/releases/tag/v0.65.0)** から取得できます：
+最新の Windows インストーラー、ポータブル版、Kotatsu Green Android APK は **[GitHub Releases](https://github.com/maxleverup/kotatsu-desktop/releases/tag/v0.66.0)** から取得できます：
 
 <div align="left">
 
--   **Windows インストーラー（`.exe`）：** [`KotatsuDesktop-Setup-v65.exe`](https://github.com/maxleverup/kotatsu-desktop/releases/download/v0.65.0/KotatsuDesktop-Setup-v65.exe) — アプリ本体・Java ランタイム・パーサーブリッジを同梱し、スタートメニュー＆デスクトップショートカット作成、WebView2 チェック、アンインストーラー登録に対応した標準インストーラー。
--   **Windows ポータブル版（`.zip`）：** [`KotatsuDesktop-Portable.zip`](https://github.com/maxleverup/kotatsu-desktop/releases/download/v0.65.0/KotatsuDesktop-Portable.zip) — 解凍してすぐ起動でき、設定・ライブラリデータは同フォルダ内の `data/` に保存されます。
--   **Kotatsu Green Android（`.apk`）：** [`KotatsuGreen-Android-v5.apk`](https://github.com/maxleverup/kotatsu-desktop/releases/download/v0.65.0/KotatsuGreen-Android-v5.apk) — Windows 版とシームレスに自動 Wi-Fi LAN 同期を行えるコンパニオン Android ビルド。
+-   **Windows インストーラー（`.exe`）：** [`KotatsuDesktop-Setup-v66.exe`](https://github.com/maxleverup/kotatsu-desktop/releases/download/v0.66.0/KotatsuDesktop-Setup-v66.exe) — アプリ本体・Java ランタイム・パーサーブリッジを同梱し、スタートメニュー＆デスクトップショートカット作成、WebView2 チェック、アンインストーラー登録に対応した標準インストーラー。
+-   **Windows ポータブル版（`.zip`）：** [`KotatsuDesktop-Portable.zip`](https://github.com/maxleverup/kotatsu-desktop/releases/download/v0.66.0/KotatsuDesktop-Portable.zip) — 解凍してすぐ起動でき、設定・ライブラリデータは同フォルダ内の `data/` に保存されます。
+-   **Kotatsu Green Android（`.apk`）：** [`KotatsuGreen-Android-v5.apk`](https://github.com/maxleverup/kotatsu-desktop/releases/download/v0.66.0/KotatsuGreen-Android-v5.apk) — Windows 版とシームレスに自動 Wi-Fi LAN 同期を行えるコンパニオン Android ビルド。
 
 </div>
 

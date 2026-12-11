@@ -464,7 +464,7 @@ export const MangaDetailView=memo(function MangaDetailView(p:Props){
    <div className={!expanded&&longDesc?'detail-desc-clamped':undefined}>{(expanded?desc:desc.slice(0,4)).map((text,i)=><p key={i}>{text}</p>)}</div>
    {longDesc&&<button type="button" className="detail-link detail-desc-more" onClick={()=>E(!expanded)}>{expanded?tr('detail.less'):tr('detail.more')}</button>}
   </>:<p className="muted">{tr('detail.noDescription')}</p>}
-  {!!tags.length&&<div className="toolbar detail-tags" aria-label={tr('detail.genresAria')}>{tags.map(t=><button type="button" className="chip chip-action" data-tag-key={t.key} key={JSON.stringify([t.key,t.title])} disabled={!t.key} title={!t.key?tr('detail.tagsUnsupportedHint'):undefined} onClick={()=>p.onOpenTag(m.source,t)}>{t.title}</button>)}</div>}
+  {!!tags.length&&<div className="toolbar detail-tags" aria-label={tr('detail.genresAria')}>{tags.map(t=><button type="button" className="chip chip-action" data-tag-key={t.key} key={JSON.stringify([t.key,t.title])} onClick={()=>p.onOpenTag(m.source,t)}>{t.title}</button>)}</div>}
  </section>
  <div ref={discovery}>
   <DiscoveryShelf active={p.active} manga={m} sourceTitle={sourceLabel} sourceTitles={p.sourceTitles} handle={d?.mangaHandle} detailLoaded={!!d} chapterCounts={p.chapterCounts} referenceChapters={chapterTotal} locale={p.locale} sources={p.sources} dismissedKeys={p.dismissedKeys} showChaptersBadge={p.showChaptersBadge} triggerRequest={discoveryTrigger} onOpen={p.onOpenCandidate} onReplace={p.onReplaceSource}/>

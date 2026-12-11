@@ -555,6 +555,62 @@ class BridgeSupportTest {
         assertEquals(77, jsonCounts[202L])
     }
 
+    @Test fun extractsAccurateChapterCountsFromTruyenQqHtmlAndSkipsViewCounts() {
+        val qq = requireNotNull(context.parsers.findSource("TRUYENQQ"))
+        val sekitou = Manga(301, "Sekitou Elegy", emptySet(), "/truyen-tranh/sekitou-elegy-13737", "https://truyenqqgo.com/truyen-tranh/sekitou-elegy-13737", -1f, null, null, emptySet(), null, emptySet(), source = qq)
+        val chiikawa = Manga(302, "Chiikawa", emptySet(), "/truyen-tranh/chiikawa-25367", "https://truyenqqgo.com/truyen-tranh/chiikawa-25367", -1f, null, null, emptySet(), null, emptySet(), source = qq)
+        val uma = Manga(303, "Uma Musume", emptySet(), "/truyen-tranh/uma-musume-21497", "https://truyenqqgo.com/truyen-tranh/uma-musume-21497", -1f, null, null, emptySet(), null, emptySet(), source = qq)
+        val newNormal = Manga(304, "New Normal", emptySet(), "/truyen-tranh/new-normal-10939", "https://truyenqqgo.com/truyen-tranh/new-normal-10939", -1f, null, null, emptySet(), null, emptySet(), source = qq)
+
+        val html = """
+            <html><body><ul class="list_grid grid">
+              <li>
+                <div class="book_avatar"><a href="/truyen-tranh/sekitou-elegy-13737"><img src="/1.jpg"/></a><div class="top-notice"><span class="time-ago">15 Giờ Trước</span></div></div>
+                <div class="book_info">
+                  <h3><a href="/truyen-tranh/sekitou-elegy-13737">Sekitou Elegy</a></h3>
+                  <div class="text_detail"><span><i></i> 421 </span><span><i></i>123,939 </span></div>
+                  <div class="last_chapter"><a href="/truyen-tranh/sekitou-elegy-13737-chap-67" title="Chapter 67">Chapter 67</a></div>
+                  <div class="more-info" style="display:none;"><p class="info">Lượt xem: 123,939</p></div>
+                </div>
+              </li>
+              <li>
+                <div class="book_avatar"><a href="/truyen-tranh/chiikawa-25367"><img src="/2.jpg"/></a></div>
+                <div class="book_info">
+                  <h3><a href="/truyen-tranh/chiikawa-25367">Chiikawa</a></h3>
+                  <div class="text_detail"><span><i></i> 97 </span><span><i></i>10,840 </span></div>
+                  <div class="last_chapter"><a href="/truyen-tranh/chiikawa-25367-chap-10" title="Chapter 10">Chapter 10</a></div>
+                </div>
+              </li>
+              <li>
+                <div class="book_avatar"><a href="/truyen-tranh/uma-musume-21497"><img src="/3.jpg"/></a></div>
+                <div class="book_info">
+                  <h3><a href="/truyen-tranh/uma-musume-21497">Uma Musume</a></h3>
+                  <div class="text_detail"><span><i></i> 959 </span><span><i></i>300,535 </span></div>
+                  <div class="last_chapter"><a href="/truyen-tranh/uma-musume-21497-chap-141" title="Chapter 141">Chapter 141</a></div>
+                </div>
+              </li>
+              <li>
+                <div class="book_avatar"><a href="/truyen-tranh/new-normal-10939"><img src="/4.jpg"/></a></div>
+                <div class="book_info">
+                  <h3><a href="/truyen-tranh/new-normal-10939">New Normal</a></h3>
+                  <div class="text_detail"><span><i></i> 1,337 </span><span><i></i>200,370 </span></div>
+                  <div class="last_chapter"><a href="/truyen-tranh/new-normal-10939-chap-19" title="Chapter 19">Chapter 19</a></div>
+                </div>
+              </li>
+            </ul></body></html>
+        """.trimIndent()
+        val counts = ListResponseChapterExtractor.extractCounts(
+            listOf(sekitou, chiikawa, uma, newNormal),
+            listOf(CapturedListResponse("https://truyenqqgo.com/the-loai/slice-of-life-46.html", "text/html", html)),
+        )
+        assertEquals(67, counts[301L])
+        assertEquals(10, counts[302L])
+        assertEquals(141, counts[303L])
+        assertEquals(19, counts[304L])
+        assertEquals(141, ListResponseChapterExtractor.parseCountFromText("300,540 Chapter 141"))
+        assertEquals(135, ListResponseChapterExtractor.parseCountFromText("135 chương · mới"))
+    }
+
     @Test fun systemDnsFirstCachesPublicAndFailsOverToDohOnPoisonedIp() {
         val publicIp = java.net.InetAddress.getByName("93.184.216.34")
         val loopbackIp = java.net.InetAddress.getByName("127.0.0.1")

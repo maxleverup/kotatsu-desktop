@@ -29,6 +29,8 @@ import {I18nProvider} from './i18n';
 import {sanitizeAppLanguage,translate,type AppLanguage} from './i18nData';
 import {OnboardingModal} from './components/OnboardingModal';
 import {UpdateModal} from './components/UpdateModal';
+const hasUnrepairedTags=(d?:MangaDetail)=>Boolean(d?.tags?.some(t=>!t.key));
+const normalizeTagTitle=(v:string)=>v.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[\u0111\u0110]/g,'d').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 const defaults:ReaderSettings={
  theme_mode:'dark',accent_preset:'sky',reader_mode:'WEBTOON',reader_fit:'contain',reader_zoom:100,reader_bg:'black',
  reader_max_width:0,reader_gaps:false,reader_gap_size:8,reader_scroll_step:520,reader_brightness:100,reader_contrast:100,
@@ -441,7 +443,14 @@ export function App(){
   nextRequestIdRef.current+=1;
   if(globalSearchRef.current&&detailRef.current){D({type:'PUSH_DETAIL',seed});}
   else{D({type:'OPEN_DETAIL',originTab:activeTabRef.current,seed,resume,originScrollTop:panes.current[activeTabRef.current]?.scrollTop??0});}
-  if(freshHit)D({type:'DETAIL_RESOLVED',requestId:reqId,detail:freshHit});
+  if(freshHit){
+   D({type:'DETAIL_RESOLVED',requestId:reqId,detail:freshHit});
+   if(hasUnrepairedTags(freshHit)){
+    void resolveDetailCached(seed,{fast:false}).then(repaired=>{
+     if((repaired.tags??[]).some((t,i)=>t.key!==freshHit.tags?.[i]?.key))D({type:'DETAIL_RESOLVED',requestId:reqId,detail:repaired});
+    }).catch(()=>{});
+   }
+  }
  },[DETAIL_CACHE_TTL_MS]);
  const openCandidate=useCallback((seed:MangaSeed)=>{
   const key=`${seed.source}:${seed.id}`;
@@ -450,26 +459,37 @@ export function App(){
   const reqId=nextRequestIdRef.current;
   nextRequestIdRef.current+=1;
   D({type:'PUSH_DETAIL',seed});
-  if(freshHit)D({type:'DETAIL_RESOLVED',requestId:reqId,detail:freshHit});
+  if(freshHit){
+   D({type:'DETAIL_RESOLVED',requestId:reqId,detail:freshHit});
+   if(hasUnrepairedTags(freshHit)){
+    void resolveDetailCached(seed,{fast:false}).then(repaired=>{
+     if((repaired.tags??[]).some((t,i)=>t.key!==freshHit.tags?.[i]?.key))D({type:'DETAIL_RESOLVED',requestId:reqId,detail:repaired});
+    }).catch(()=>{});
+   }
+  }
  },[DETAIL_CACHE_TTL_MS]);
  const resolveDetailCached=useCallback(async(seedItem:MangaSeed,opts?:{fast?:boolean;force?:boolean}):Promise<MangaDetail>=>{
   const key=`${seedItem.source}:${seedItem.id}`;
+  const inFlightKey=`${key}:${opts?.fast?1:0}`;
   if(!opts?.force){
    const hit=detailCacheRef.current.get(key);
-   if(hit&&Date.now()-hit.savedAt<DETAIL_CACHE_TTL_MS&&hit.detail.chapters.length>0)return hit.detail;
-   const existing=detailInFlightRef.current.get(key);
+   if(hit&&Date.now()-hit.savedAt<DETAIL_CACHE_TTL_MS&&hit.detail.chapters.length>0&&(opts?.fast||!hasUnrepairedTags(hit.detail)))return hit.detail;
+   const existing=detailInFlightRef.current.get(inFlightKey);
    if(existing)return existing;
   }
   const task=(async()=>{
    const handle=seedItem.mangaHandle?{mangaHandle:seedItem.mangaHandle,coverHandle:seedItem.coverHandle}:await api.resolve(seedItem);
    const data=await api.details(handle.mangaHandle,{fast:opts?.fast,force:opts?.force});
    const merged:MangaDetail={...data,mangaHandle:data.mangaHandle??handle.mangaHandle,coverHandle:data.coverHandle??handle.coverHandle};
-   detailCacheRef.current.set(key,{detail:merged,savedAt:Date.now()});
+   const prev=detailCacheRef.current.get(key);
+   if(!prev||opts?.force||!hasUnrepairedTags(merged)||hasUnrepairedTags(prev.detail)){
+    detailCacheRef.current.set(key,{detail:merged,savedAt:Date.now()});
+   }
    if(merged.chaptersCount!==undefined)rememberCounts({[countKey(seedItem)]:merged.chaptersCount,[countKey(merged)]:merged.chaptersCount});
    return merged;
   })();
-  detailInFlightRef.current.set(key,task);
-  try{return await task;}finally{if(detailInFlightRef.current.get(key)===task)detailInFlightRef.current.delete(key);}
+  detailInFlightRef.current.set(inFlightKey,task);
+  try{return await task;}finally{if(detailInFlightRef.current.get(inFlightKey)===task)detailInFlightRef.current.delete(inFlightKey);}
  },[DETAIL_CACHE_TTL_MS,rememberCounts]);
  const prewarmResumeChapter=useCallback((data:MangaDetail,resumeChapterId?:string,resumePage?:number)=>{
   const all=(data.chapters??[]).map((c,i)=>({c,i}));
@@ -681,7 +701,18 @@ export function App(){
  const openSourcesTab=useCallback(()=>select('sources'),[select]);
  const openOnboardingModal=useCallback(()=>setOnboardingManualOpen(true),[]);
  const openSourceFromLib=useCallback((s:string)=>openExplore({source:s}),[openExplore]);
- const openTagFromLib=useCallback((source:string,tag:TagItem)=>openExplore({source,tags:[tag]}),[openExplore]);
+ const openTagFromLib=useCallback((source:string,tag:TagItem)=>{
+  if(tag.key){openExplore({source,tags:[tag]});return;}
+  void(async()=>{
+   try{
+    const opts=await api.filters(source);
+    const want=normalizeTagTitle(tag.title),low=tag.title.trim().toLowerCase();
+    const matched=(opts.tags??[]).find(t=>t.key&&((want&&normalizeTagTitle(t.title)===want)||t.title.trim().toLowerCase()===low));
+    if(matched){openExplore({source,tags:[matched]});return;}
+   }catch{}
+   N({text:translate(settingsRef.current.app_language,'detail.tagsUnsupportedHint')});
+  })();
+ },[openExplore]);
  const openAuthorFromDetail=useCallback((source:string,query:string)=>openExplore({source,query}),[openExplore]);
  const closeSourceFromLib=useCallback(()=>setExploreIntent(undefined),[]);
  const openAdvancedSearchFromLib=useCallback(()=>startGlobal('',0,false,true),[startGlobal]);

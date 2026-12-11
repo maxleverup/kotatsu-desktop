@@ -2,6 +2,7 @@
 import {invoke} from '@tauri-apps/api/core';
 import type {AlternativeSortOrder,AppUpdateInfo,ChapterCountItem,DiscoverContentType,DiscoverForYouResult,DiscoverTopResult,DiscoverWindow,FilterCapabilities,MangaDetail,MangaSeed,PageImagePayload,Region,ReaderSettings,Alternatives,Related,GlobalSearchResult,SourceProbeResult,LanSyncStatus,LanSyncRunResult} from './types';
 import {PagesCache,PrewarmedPageCache,RelatedCache,createLimiter} from './utils';
+import {normalizeSearchSuggestPayload} from './searchSuggestions';
 export type DiscoverLibraryRow={source:string;id:string;url:string;publicUrl?:string;coverUrl?:string;title:string;altTitles?:string[];tags?:string[];percent?:number;chapters?:number;updatedAt?:number;isFavourite?:boolean};
 export type DiscoverDismissedRow={source:string;mangaId:string;title:string;tags?:string[]};
 export type ApiClient = <T>(command:string,args?:Record<string,unknown>)=>Promise<T>;
@@ -92,7 +93,7 @@ export function createApi(call:ApiClient=invoke) {
     },
     prefetch:(pageHandles:string[],applyErase=true)=>bridge<{queued:number}>('prefetch',undefined,{pageHandles:pageHandles.slice(0,10),applyErase}),
     globalSearch:(payload:{query:string;sources?:string[];locale?:string;includeHentai?:boolean})=>bridge<GlobalSearchResult>('global_search',undefined,payload),
-    searchSuggest:(query:string,limit=8)=>bridge<MangaSeed[]>('search_suggest',undefined,{query,limit}),
+    searchSuggest:(query:string,limit=8)=>bridge<{items?:MangaSeed[]}|MangaSeed[]>('search_suggest',undefined,{query,limit}).then(normalizeSearchSuggestPayload),
     discoverForYou:(payload:{sources:string[];library:DiscoverLibraryRow[];dismissed:DiscoverDismissedRow[];type?:DiscoverContentType;genre?:string;force?:boolean})=>bridge<DiscoverForYouResult>('discover_for_you',undefined,payload),
     discoverTop:(payload:{sources:string[];library:DiscoverLibraryRow[];dismissed:DiscoverDismissedRow[];window:DiscoverWindow;type?:DiscoverContentType;genre?:string;force?:boolean})=>bridge<DiscoverTopResult>('discover_top',undefined,payload),
     probeSources:(sources:string[])=>bridge<SourceProbeResult>('probe_sources',undefined,{sources}),

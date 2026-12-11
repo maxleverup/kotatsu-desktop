@@ -10,6 +10,14 @@ export interface LocalSuggestionSet {
   matchingTags: { source: string; tag: TagItem }[];
 }
 
+export function normalizeSearchSuggestPayload(raw: unknown): MangaSeed[] {
+  if (Array.isArray(raw)) return raw as MangaSeed[];
+  if (raw && typeof raw === 'object' && Array.isArray((raw as { items?: unknown }).items)) {
+    return (raw as { items: MangaSeed[] }).items;
+  }
+  return [];
+}
+
 export function loadRecentQueries(storage: Pick<Storage, 'getItem'> | undefined = typeof localStorage !== 'undefined' ? localStorage : undefined): string[] {
   if (!storage) return [];
   try {

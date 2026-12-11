@@ -155,6 +155,10 @@ fn resolve_bridge_paths(exe: &std::path::Path) -> Option<(std::path::PathBuf, st
      return Some((p.to_path_buf(), portable_jdk, portable_jar));
     }
    }
+   let dev_jar_v34 = p.join("parser-bridge/build/libs/kotatsu-parser-bridge-v34.jar");
+   if portable_jdk.is_file() && dev_jar_v34.is_file() {
+    return Some((p.to_path_buf(), portable_jdk, dev_jar_v34));
+   }
    let dev_jar_v33 = p.join("parser-bridge/build/libs/kotatsu-parser-bridge-v33.jar");
    if portable_jdk.is_file() && dev_jar_v33.is_file() {
     return Some((p.to_path_buf(), portable_jdk, dev_jar_v33));
@@ -3014,6 +3018,13 @@ fn resolves_portable_and_workspace_bridge_layouts() {
     assert_eq!(r15, ws_dir);
     assert_eq!(j15, w_jdk.join("java.exe"));
     assert_eq!(b15, w_jar_v33);
+
+    let w_jar_v34 = ws_dir.join("parser-bridge/build/libs/kotatsu-parser-bridge-v34.jar");
+    std::fs::write(&w_jar_v34, b"").unwrap();
+    let (r16, j16, b16) = resolve_bridge_paths(&ws_dir.join("KotatsuDesktop-v66.exe")).expect("workspace v34 preferred");
+    assert_eq!(r16, ws_dir);
+    assert_eq!(j16, w_jdk.join("java.exe"));
+    assert_eq!(b16, w_jar_v34);
     let _ = std::fs::remove_dir_all(&base);
 }
 
