@@ -2,7 +2,7 @@
 import {VerifyHandoffButton,isVerificationError} from './VerifyHandoffButton';
 import {listen} from '@tauri-apps/api/event';
 import {memo,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,type PointerEvent} from 'react';
-import {api,takePrewarmedPageBinary,type PageItem} from '../api';
+import {api,clearPrewarmedPageBinaries,isStaleBridgeHandleError,takePrewarmedPageBinary,type PageItem} from '../api';
 import type {ChapterItem,MangaSeed,PageImagePayload,ReaderSession,ReaderSettings,Region} from '../types';
 import {EraseGestureDetector,mapClientRectToSourceRegion,mapSourceRegionToDisplayRect} from '../eraseGesture';
 import {chapterName} from './MangaDetailView';
@@ -81,6 +81,8 @@ export function ReaderView(p:Props){
  const scrubbing=useRef<{segment:number;ratio:number;pointerId:number}|undefined>(undefined);
  const currentRow=useRef<HTMLButtonElement>(null);
  const loaded=useRef(new Set<string>()),latest=useRef<Position|undefined>(undefined),timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined),settle=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
+ const freshChapterHandlesRef=useRef(new Map<number,string>());
+ const refreshingChaptersRef=useRef(new Map<number,Promise<{chapterHandle:string;pages:PageItem[]}>>());
  const anchor=useRef<Anchor|undefined>(initialHydration&&web&&(initialHydration.startPage||s.initialScroll>0)?{segment:0,page:initialHydration.startPage,offset:Math.max(0,s.initialScroll)}:undefined),downPoint=useRef<{x:number;y:number}|undefined>(undefined);
  const dimensionsCacheRef=useRef(new Map<string,{width:number;height:number}>());
  const onPageDimensions=useCallback((pageHandle:string,width:number,height:number)=>{dimensionsCacheRef.current.set(pageHandle,{width,height});},[]);
@@ -269,19 +271,63 @@ export function ReaderView(p:Props){
   return()=>{observer.disconnect();window.clearTimeout(settleTimer);stopResizeGlide();resizing.current=false;};
  },[stopResizeGlide]);
  const capture=()=>{if(!anchor.current){const pos=measure();if(pos)record(pos.at,pos.offset);}flush();};
+ const refreshChapterHandles=useCallback((idx:number)=>{
+  const existing=refreshingChaptersRef.current.get(idx);
+  if(existing)return existing;
+  const task=(async()=>{
+   const target=s.chapters[idx];
+   const resolved=await api.resolve(s.seed);
+   const detail=await api.details(resolved.mangaHandle,{fast:true});
+   const matched=detail.chapters.find(ch=>target?.id&&ch.id===target.id)
+    ??(target?.number!==undefined?detail.chapters.find(ch=>ch.number===target.number):undefined)
+    ??detail.chapters[idx];
+   if(!matched?.chapterHandle)throw Error('stale_bridge_handle');
+   const oldHandle=freshChapterHandlesRef.current.get(idx)??target?.chapterHandle;
+   api.invalidatePages(oldHandle);
+   api.invalidatePages(matched.chapterHandle);
+   clearPrewarmedPageBinaries();
+   freshChapterHandlesRef.current.set(idx,matched.chapterHandle);
+   const freshPages=await api.pages(matched.chapterHandle);
+   if(alive.current){
+    setSegments(items=>items.map(item=>{
+     if(item.chapterIndex!==idx)return item;
+     for(const p0 of item.pages)prefetched.current.delete(p0.pageHandle);
+     return {...item,chapter:{...item.chapter,chapterHandle:matched.chapterHandle},pages:freshPages,loading:false,error:undefined};
+    }));
+   }
+   return {chapterHandle:matched.chapterHandle,pages:freshPages};
+  })();
+  refreshingChaptersRef.current.set(idx,task);
+  return task.finally(()=>{if(refreshingChaptersRef.current.get(idx)===task)refreshingChaptersRef.current.delete(idx);});
+ },[s.seed,s.chapters]);
+ const recoverPageHandle=useCallback(async(idx:number,pageIndex:number,pageId:string)=>{
+  const {pages:freshPages}=await refreshChapterHandles(idx);
+  return (freshPages.find(item=>item.id===pageId)??freshPages[pageIndex])?.pageHandle;
+ },[refreshChapterHandles]);
  const load=(seg:Segment,initial=false)=>{
   const n=seg.chapterIndex;if(pending.current.has(n))return;
   pending.current.add(n);
   setSegments(items=>items.some(x=>x.chapterIndex===n)?items.map(x=>x.chapterIndex===n?{...x,loading:true,error:undefined}:x):[...items,seg]);
-  void api.pages(seg.chapter.chapterHandle).then(list=>{
+  const chHandle=freshChapterHandlesRef.current.get(n)??seg.chapter.chapterHandle;
+  const applyPages=(list:PageItem[])=>{
    if(!alive.current)return;
    if(!list.length)throw Error(tr('reader.noPagesError'));
    const startPage=initial?Math.min(Math.max(0,Math.trunc(s.initialPage)),list.length-1):0;
    queuePrefetch(list.slice(startPage,startPage+Math.max(6,t.reader_preload_pages+2)).map(x=>x.pageHandle));
    if(initial){setCursor({segment:0,page:startPage});if(web&&(startPage||s.initialScroll>0))anchor.current={segment:0,page:startPage,offset:Math.max(0,s.initialScroll)};}
    setSegments(items=>items.map(x=>x.chapterIndex===n?{...x,loading:false,pages:list,error:undefined}:x));
-  }).catch(e=>{if(alive.current)setSegments(items=>items.map(x=>x.chapterIndex===n?{...x,loading:false,error:String(e)}:x));})
-  .finally(()=>pending.current.delete(n));
+  };
+  void api.pages(chHandle).then(applyPages,async e=>{
+   if(!alive.current)return;
+   if(isStaleBridgeHandleError(e)){
+    try{
+     const {pages:recovered}=await refreshChapterHandles(n);
+     applyPages(recovered);
+     return;
+    }catch(e2){e=e2;}
+   }
+   if(alive.current)setSegments(items=>items.map(x=>x.chapterIndex===n?{...x,loading:false,error:String(e)}:x));
+  }).finally(()=>pending.current.delete(n));
  };
  useEffect(()=>{
   prefetched.current.clear();blankHandles.current.clear();alive.current=true;
@@ -651,7 +697,26 @@ export function ReaderView(p:Props){
   window.addEventListener('keydown',key,true);return()=>window.removeEventListener('keydown',key,true);
  });
  const refresh=()=>R(x=>x+1);
- const erase=async(page:PageItem,region:Region)=>{U(true);try{const {rule}=await api.remember(page.pageHandle,region,s.manga.title),id=await api.addHiddenImage(rule);const undo={label:tr('toast.undo'),run:async()=>{await api.deleteHiddenImage(id);await api.syncErase();refresh();}};try{await api.syncErase();refresh();p.onNotify(tr('reader.erasedToast'),undo);}catch(e){p.onNotify(tr('reader.savedSyncFailed',{error:String(e)}),undo);}B(false);}finally{U(false);}};
+ const erase=async(chapterIdx:number,pageIdx:number,page:PageItem,activeHandle:string,region:Region)=>{
+  U(true);
+  try{
+   let handle=activeHandle;
+   let remembered:{rule:Record<string,unknown>};
+   try{
+    remembered=await api.remember(handle,region,s.manga.title);
+   }catch(err){
+    if(!isStaleBridgeHandleError(err))throw err;
+    const recovered=await recoverPageHandle(chapterIdx,pageIdx,page.id);
+    if(!recovered)throw err;
+    handle=recovered;
+    remembered=await api.remember(handle,region,s.manga.title);
+   }
+   const id=await api.addHiddenImage(remembered.rule);
+   const undo={label:tr('toast.undo'),run:async()=>{await api.deleteHiddenImage(id);await api.syncErase();refresh();}};
+   try{await api.syncErase();refresh();p.onNotify(tr('reader.erasedToast'),undo);}catch(e){p.onNotify(tr('reader.savedSyncFailed',{error:String(e)}),undo);}
+   B(false);
+  }finally{U(false);}
+ };
  const bases=segments.map((_,i)=>segments.slice(0,i).reduce((total,x)=>total+x.pages.length,0));
  const activeFlat=bases[cursor.segment]+index;
  const nearNext=web&&t.reader_infinite_scroll&&cursor.segment===segments.length-1&&index>=pages.length-3;
@@ -751,7 +816,7 @@ export function ReaderView(p:Props){
       const dims=dimensionsCacheRef.current.get(page.pageHandle);
       return <div key={page.pageHandle} className={`reader-page fit-${t.reader_fit}`} data-seg={j} data-page={i} data-active="false" style={dims?{'--image-ratio':dims.width/dims.height,'--intrinsic':`${dims.width}px`,'--image-aspect':`${dims.width}/${dims.height}`} as React.CSSProperties:undefined}><div className="page-placeholder"/></div>;
      }
-     return <ReaderPage key={page.pageHandle} page={page} source={s.seed.source} sourcePageUrl={s.manga.publicUrl||s.seed.publicUrl} segment={j} index={i} active={delta>=-3&&(delta<=t.reader_preload_pages||double&&i===index+1)} priority={Math.abs(delta)+(flat<activeFlat?10:0)} loadPage={scheduler.run} revision={revision} settings={t} box={box} busy={busy} double={double} web={web} canPan={canPan} initialBlank={blankHandles.current.has(page.pageHandle)} cachedDimensions={dimensionsCacheRef.current.get(page.pageHandle)} onDimensions={onPageDimensions} onLoad={()=>onRendered({segment:j,page:i},page)} onBlank={node=>onBlankPage(page,node)} onErase={r=>erase(page,r)} onTap={tap}/>;
+     return <ReaderPage key={`${seg.chapterIndex}:${page.id}:${i}`} page={page} source={s.seed.source} sourcePageUrl={s.manga.publicUrl||s.seed.publicUrl} segment={j} index={i} active={delta>=-3&&(delta<=t.reader_preload_pages||double&&i===index+1)} priority={Math.abs(delta)+(flat<activeFlat?10:0)} loadPage={scheduler.run} revision={revision} settings={t} box={box} busy={busy} double={double} web={web} canPan={canPan} initialBlank={blankHandles.current.has(page.pageHandle)} cachedDimensions={dimensionsCacheRef.current.get(page.pageHandle)} onDimensions={onPageDimensions} onRecoverStaleHandle={()=>recoverPageHandle(seg.chapterIndex,i,page.id)} onLoad={()=>onRendered({segment:j,page:i},page)} onBlank={node=>onBlankPage(page,node)} onErase={(r,h)=>erase(seg.chapterIndex,i,page,h,r)} onTap={tap}/>;
     })}
    </div>)}
    {web&&last.pages.length>0&&last.chapterIndex+1===s.chapters.length&&<p className="reader-end">{tr('reader.endOfChapters')}</p>}
@@ -816,9 +881,12 @@ export function ReaderView(p:Props){
  </section>;
 }
 
-const ReaderPage=memo(function ReaderPage({page,source,sourcePageUrl,segment,index,active,priority,loadPage,revision,settings,box,busy,double,web,canPan,initialBlank,cachedDimensions,onDimensions,onLoad,onBlank,onErase,onTap}:{page:PageItem;source?:string;sourcePageUrl?:string;segment:number;index:number;active:boolean;priority:number;loadPage:PageLoader;revision:number;settings:ReaderSettings;box:boolean;busy:boolean;double:boolean;web:boolean;canPan:boolean;initialBlank:boolean;cachedDimensions?:{width:number;height:number};onDimensions:(pageHandle:string,width:number,height:number)=>void;onLoad:()=>void;onBlank:(node:HTMLElement|null)=>void;onErase:(r:Region)=>Promise<void>;onTap:(x:number)=>void}){
+const ReaderPage=memo(function ReaderPage({page,source,sourcePageUrl,segment,index,active,priority,loadPage,revision,settings,box,busy,double,web,canPan,initialBlank,cachedDimensions,onDimensions,onRecoverStaleHandle,onLoad,onBlank,onErase,onTap}:{page:PageItem;source?:string;sourcePageUrl?:string;segment:number;index:number;active:boolean;priority:number;loadPage:PageLoader;revision:number;settings:ReaderSettings;box:boolean;busy:boolean;double:boolean;web:boolean;canPan:boolean;initialBlank:boolean;cachedDimensions?:{width:number;height:number};onDimensions:(pageHandle:string,width:number,height:number)=>void;onRecoverStaleHandle:()=>Promise<string|undefined>;onLoad:()=>void;onBlank:(node:HTMLElement|null)=>void;onErase:(r:Region,pageHandle:string)=>Promise<void>;onTap:(x:number)=>void}){
  const {t:tr}=useI18n();
  const consumedPrewarmRef=useRef(false);
+ const activeHandleRef=useRef(page.pageHandle);
+ activeHandleRef.current=page.pageHandle;
+ const loadedStateRef=useRef<{id:string;peek:boolean;revision:number;retry:number}|null>(null);
  const [data,D]=useState<PageImagePayload|undefined>(()=>{
   if(!active||initialBlank)return undefined;
   const hit=takePrewarmedPageBinary(page.pageHandle,true);
@@ -829,28 +897,56 @@ const ReaderPage=memo(function ReaderPage({page,source,sourcePageUrl,segment,ind
  const [dimensions,G]=useState<{width:number;height:number}|undefined>(()=>data?.width&&data.height&&data.status!=='hidden'?{width:data.width,height:data.height}:cachedDimensions);
  const img=useRef<HTMLImageElement>(null),det=useRef(new EraseGestureDetector()),pointer=useRef<number|null>(null),token=useRef(0);
  const priorityRef=useRef(priority);priorityRef.current=priority;
+ const recoverRef=useRef(onRecoverStaleHandle);recoverRef.current=onRecoverStaleHandle;
  useBackHandler(!!selection,95,()=>{S(undefined);});
  useEffect(()=>{
-  if(!active||(blank&&!peek)){consumedPrewarmRef.current=false;D(undefined);return;}
+  if(!active||(blank&&!peek)){consumedPrewarmRef.current=false;loadedStateRef.current=null;D(undefined);return;}
   if(consumedPrewarmRef.current){
    consumedPrewarmRef.current=false;
-   if(!peek&&revision===0&&retry===0)return;
+   if(!peek&&revision===0&&retry===0){
+    loadedStateRef.current={id:page.id,peek,revision,retry};
+    return;
+   }
   }
-  const prewarmed=takePrewarmedPageBinary(page.pageHandle,!peek);
+  const prevLoaded=loadedStateRef.current;
+  if(prevLoaded&&prevLoaded.id===page.id&&prevLoaded.peek===peek&&prevLoaded.revision===revision&&prevLoaded.retry===retry&&data){
+   return;
+  }
+  const currentHandle=activeHandleRef.current;
+  const prewarmed=takePrewarmedPageBinary(currentHandle,!peek);
   if(prewarmed){
    if(prewarmed.width&&prewarmed.height&&prewarmed.status!=='hidden'){
     G({width:prewarmed.width,height:prewarmed.height});
-    onDimensions(page.pageHandle,prewarmed.width,prewarmed.height);
+    onDimensions(currentHandle,prewarmed.width,prewarmed.height);
    }
+   loadedStateRef.current={id:page.id,peek,revision,retry};
    F('');D(prewarmed);
    return;
   }
   let live=true;F('');
-  void loadPage(priorityRef.current,()=>api.pageBinary(page.pageHandle,!peek),()=>live).then(v=>{
-   if(!live){releaseImage(v);return;}if(v){if(v.width&&v.height&&v.status!=='hidden'){G({width:v.width,height:v.height});onDimensions(page.pageHandle,v.width,v.height);}D(v);}
-  },e=>{if(live)F(String(e));});
+  const fetchWithRecovery=async()=>{
+   let handle=activeHandleRef.current;
+   try{
+    return await api.pageBinary(handle,!peek);
+   }catch(err){
+    if(!live||!isStaleBridgeHandleError(err))throw err;
+    const recovered=await recoverRef.current();
+    if(!live||!recovered)throw err;
+    activeHandleRef.current=recovered;
+    handle=recovered;
+    return await api.pageBinary(handle,!peek);
+   }
+  };
+  void loadPage(priorityRef.current,fetchWithRecovery,()=>live).then(v=>{
+   if(!live){releaseImage(v);return;}if(v){
+    const loadedHandle=activeHandleRef.current;
+    loadedStateRef.current={id:page.id,peek,revision,retry};
+    if(v.width&&v.height&&v.status!=='hidden'){G({width:v.width,height:v.height});onDimensions(loadedHandle,v.width,v.height);}
+    D(v);
+   }
+  },e=>{if(live){loadedStateRef.current=null;F(String(e));}});
   return()=>{live=false;token.current++;};
- },[loadPage,page.pageHandle,active,blank,revision,peek,retry,onDimensions]);
+ },[loadPage,page.pageHandle,page.id,active,blank,revision,peek,retry,onDimensions]);
  useEffect(()=>()=>releaseImage(data),[data]);
  useLayoutEffect(()=>{if(active&&(data?.status==='hidden'||(blank&&!peek)))onLoad();},[active,blank,data,peek]);
  const rect=()=>img.current?.getBoundingClientRect();
@@ -858,7 +954,15 @@ const ReaderPage=memo(function ReaderPage({page,source,sourcePageUrl,segment,ind
  const down=(e:PointerEvent<HTMLImageElement>)=>{if(selection||busy||e.button!==0||canPan)return;if(pointer.current!==null){det.current.onExtraPointer();return;}pointer.current=e.pointerId;try{e.currentTarget.setPointerCapture(e.pointerId);}catch{pointer.current=null;return;}det.current.onDown(e.clientX,e.clientY,e.timeStamp);};
  const move=(e:PointerEvent<HTMLImageElement>)=>{if(pointer.current!==e.pointerId)return;const phase=det.current.onMove(e.clientX,e.clientY,e.timeStamp),b=rect();if(!b)return;if(box)V(det.current.bounds);else if(settings.reader_wipe_gesture&&(phase==='ARMED'||phase==='RECOGNIZED'))T(det.current.trail.map(q=>`${q.x-b.left},${q.y-b.top}`).join(' '));};
  const finish=(e:PointerEvent<HTMLImageElement>,cancel=false)=>{if(pointer.current!==e.pointerId)return;pointer.current=null;V(undefined);T('');if(cancel)return;const g=det.current;g.onMove(e.clientX,e.clientY,e.timeStamp);const b=rect();if(!b)return;const r=g.bounds;if(!box&&(!settings.reader_wipe_gesture||g.phase!=='RECOGNIZED')){if(r.right-r.left<8&&r.bottom-r.top<8)onTap((e.clientX-b.left)/b.width);return;}
- const region=map(box?r:{left:r.left-10,right:r.right+10,top:r.top-12,bottom:r.bottom+12});if(!region||region.right<=region.left||region.bottom<=region.top)return;const req=++token.current;void api.propose(page.pageHandle,region,b.width/b.height).then(v=>{if(token.current===req)S(v.region);},e=>{if(token.current===req)F(String(e));});};
+ const region=map(box?r:{left:r.left-10,right:r.right+10,top:r.top-12,bottom:r.bottom+12});if(!region||region.right<=region.left||region.bottom<=region.top)return;const req=++token.current;const runPropose=async()=>{
+  try{return await api.propose(activeHandleRef.current,region,b.width/b.height);}catch(err){
+   if(!isStaleBridgeHandleError(err))throw err;
+   const recovered=await recoverRef.current();
+   if(!recovered)throw err;
+   activeHandleRef.current=recovered;
+   return await api.propose(recovered,region,b.width/b.height);
+  }
+ };void runPropose().then(v=>{if(token.current===req)S(v.region);},e=>{if(token.current===req)F(String(e));});};
  const b=rect();const mapped=selection&&data?.width&&data.height?mapSourceRegionToDisplayRect(selection,{left:0,top:0,width:100,height:100},data.width,data.height,data.bands??[]):undefined;
  const overlay=mapped??(preview&&b?{left:preview.left-b.left,right:preview.right-b.left,top:preview.top-b.top,bottom:preview.bottom-b.top}:undefined);
  if(blank&&!peek){
@@ -870,6 +974,6 @@ const ReaderPage=memo(function ReaderPage({page,source,sourcePageUrl,segment,ind
   {data?.status==='hidden'?<button onClick={()=>P(true)}>{tr('reader.hiddenPageTemp',{page:index+1})}</button>:data?.dataUrl?<div className="page-art"><img ref={img} draggable={false} decoding="async" style={{touchAction:box?'none':'pan-y pinch-zoom'}} onPointerDown={down} onPointerMove={move} onPointerUp={finish} onPointerCancel={e=>finish(e,true)} onLostPointerCapture={e=>finish(e,true)} src={data.dataUrl} alt={tr('reader.pageAlt',{page:index+1})} onLoad={e=>{const {naturalWidth:width,naturalHeight:height}=e.currentTarget;if(!peek&&isBlankSolidImage(e.currentTarget)){onBlank(e.currentTarget.closest<HTMLElement>('.reader-page'));setBlank(true);D(undefined);onLoad();return;}if(width&&height){onDimensions(page.pageHandle,width,height);G(old=>old?.width===width&&old.height===height?old:{width,height});}onLoad();}} onError={()=>{D(undefined);F(tr('reader.decodeImageError'));}}/>{trail&&<svg className="wipe-trail"><polyline points={trail}/></svg>}{overlay&&<div className="erase-outline" style={mapped?{left:`${mapped.left}%`,top:`${mapped.top}%`,width:`${mapped.right-mapped.left}%`,height:`${mapped.bottom-mapped.top}%`}:{left:overlay.left,top:overlay.top,width:overlay.right-overlay.left,height:overlay.bottom-overlay.top}}>{selection&&(['left','top','right','bottom'] as const).map(edge=><button className={`erase-edge edge-${edge}`} key={edge} aria-label={tr('reader.adjustEdge',{edge})} onPointerDown={e=>{try{e.currentTarget.setPointerCapture(e.pointerId);}catch{/* Pointer already released. */}}} onPointerMove={e=>{if(!e.currentTarget.hasPointerCapture(e.pointerId))return;const r=map({left:e.clientX,right:e.clientX,top:e.clientY,bottom:e.clientY});if(!r)return;const opposite={left:'right',right:'left',top:'bottom',bottom:'top'} as const;const value=r[edge],other=selection[opposite[edge]];if((edge==='top'||edge==='left')?value<other:value>other)S({...selection,[edge]:value});}}/>)}</div>}</div>:<div className="page-placeholder">{active&&!failure?tr('reader.loadingPage',{page:index+1}):null}</div>}
   {failure&&<p role="alert">{failure} <button onClick={()=>{F('');R(v=>v+1);}}>{tr('common.retry')}</button>{isVerificationError(failure)&&<VerifyHandoffButton url={sourcePageUrl} source={source}/>}</p>}
   {peek&&<button onClick={()=>P(false)}>{tr('reader.reapplyErase')}</button>}
-  {selection&&<div className="erase-confirm toolbar"><button className="primary" disabled={busy} onClick={()=>void onErase(selection).then(()=>S(undefined),e=>F(String(e)))}>{tr('reader.eraseRegionBtn')}</button><button disabled={busy} onClick={()=>S(undefined)}>{tr('common.cancel')}</button></div>}
+  {selection&&<div className="erase-confirm toolbar"><button className="primary" disabled={busy} onClick={()=>void onErase(selection,activeHandleRef.current).then(()=>S(undefined),e=>F(String(e)))}>{tr('reader.eraseRegionBtn')}</button><button disabled={busy} onClick={()=>S(undefined)}>{tr('common.cancel')}</button></div>}
  </div>;
 });

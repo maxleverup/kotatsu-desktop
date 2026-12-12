@@ -305,7 +305,7 @@ export const LibraryViews=memo(function LibraryViews(p:Props){
    <p className="muted">{t('settings.updatesHint')}</p>
    <ToggleSwitch checked={settings.auto_check_updates} label={t('settings.autoCheckUpdates')} onChange={v=>p.update({auto_check_updates:v})}/>
    <dl className="rows">
-    <div><dt>{t('settings.currentVersion')}</dt><dd>v{p.updateInfo?.currentVersion??'0.66.0'}</dd></div>
+    <div><dt>{t('settings.currentVersion')}</dt><dd>v{p.updateInfo?.currentVersion??'0.67.0'}</dd></div>
     <div><dt>{t('settings.buildMode')}</dt><dd>{p.updateInfo?.isPortable?t('settings.buildPortable'):t('settings.buildInstaller')}</dd></div>
     {p.updateCheckedAt&&<div><dt>{t('settings.lastChecked')}</dt><dd>{new Intl.DateTimeFormat(appLocaleTag(lang),{dateStyle:'short',timeStyle:'short'}).format(new Date(p.updateCheckedAt))}</dd></div>}
    </dl>

@@ -1160,4 +1160,34 @@ class BridgeSupportTest {
         assertEquals(75, htmlCounts[ntHe.id])
         assertEquals(1, htmlCounts[kuro.id])
     }
+
+    @Test fun normalizesMangaBallHostChapterLimitAndHeaders() {
+        val listing = normalizeMangaBallUrl(
+            "MANGABALL_KO",
+            "https://mangaball.com/api/v1/title/chapter-listing?title_id=685154e2702284f834178418&page=1&limit=500&group_by=flat&sort_order=desc&language=ko%2Ckr".toHttpUrl(),
+        )
+        assertEquals("mangaball.net", listing.host)
+        assertEquals("200", listing.queryParameter("limit"))
+        assertEquals("685154e2702284f834178418", listing.queryParameter("title_id"))
+        assertEquals("1", listing.queryParameter("page"))
+        assertEquals("flat", listing.queryParameter("group_by"))
+        assertEquals("desc", listing.queryParameter("sort_order"))
+        assertEquals("ko,kr", listing.queryParameter("language"))
+
+        for (smallLimit in listOf("50", "200")) {
+            val url = "https://mangaball.net/api/v1/title/chapter-listing?title_id=abc&page=1&limit=$smallLimit".toHttpUrl()
+            assertEquals(url, normalizeMangaBallUrl("MANGABALL_VI", url))
+        }
+
+        val detail = normalizeMangaBallUrl("MANGABALL_KO", "https://mangaball.com/api/v1/title/detail/685154e2702284f834178418".toHttpUrl())
+        assertEquals("mangaball.net", detail.host)
+        assertNull(detail.queryParameter("limit"))
+
+        val unrelated = "https://api.mangadex.org/api/v1/title/chapter-listing?limit=500".toHttpUrl()
+        assertEquals(unrelated, normalizeMangaBallUrl("MANGADEX", unrelated))
+
+        assertEquals("https://mangaball.net/", normalizeMangaBallHeaderUrl("https://mangaball.com/"))
+        assertEquals("https://mangaball.net", normalizeMangaBallHeaderUrl("https://mangaball.com"))
+        assertEquals("https://example.com/", normalizeMangaBallHeaderUrl("https://example.com/"))
+    }
 }

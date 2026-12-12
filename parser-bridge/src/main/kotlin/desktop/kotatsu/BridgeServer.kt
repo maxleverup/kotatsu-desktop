@@ -411,7 +411,7 @@ fun main(args: Array<String>) {
     val chapterStore = Handles<org.koitharu.kotatsu.parsers.model.MangaChapter>(20000)
     val pageStore = Handles<org.koitharu.kotatsu.parsers.model.MangaPage>(20000)
     val imageStore = Handles<String>(50000)
-    val server = HttpServer.create(InetSocketAddress("127.0.0.1", port), 64)
+    val server = HttpServer.create(InetSocketAddress("127.0.0.1", port), 256)
     val workers = ThreadPoolExecutor(32, 32, 30L, TimeUnit.SECONDS, LinkedBlockingQueue(512)).apply { allowCoreThreadTimeOut(true) }
     val searchWorkers = expiringPool(10, 10, 40)
     val alternativesWorkers = expiringPool(16, 16, 64)

@@ -26,6 +26,9 @@ const PAGES_CACHE_MAX = 200;
 const RELATED_CACHE_TTL_MS = 10 * 60 * 1000;
 const RELATED_CACHE_MAX = 80;
 
+export const isStaleBridgeHandleError = (err: unknown): boolean =>
+  String(err).includes('stale_bridge_handle');
+
 export function createApi(call:ApiClient=invoke) {
   const bridge=<T,>(action:string,arg?:string,payload?:unknown)=>call<T>('bridge',{action,arg,payload});
   const pagesCache = new PagesCache<PageItem>({ ttlMs: PAGES_CACHE_TTL_MS, maxEntries: PAGES_CACHE_MAX });
@@ -76,6 +79,7 @@ export function createApi(call:ApiClient=invoke) {
     librarySnapshot:()=>call<LibrarySnapshot>('get_library_snapshot'),
     pages,
     peekPages,
+    invalidatePages:(chapterHandle?:string)=>{if(chapterHandle)pagesCache.delete(chapterHandle);else pagesCache.clear();},
     page:(pageHandle:string,applyErase=true)=>bridge<PageImagePayload>('page_image',undefined,{pageHandle,applyErase}),
     pageBinary:async(pageHandle:string,applyErase=true):Promise<PageImagePayload>=>{
       const frame=await call<ArrayBuffer>('page_binary',{pageHandle,applyErase});
@@ -210,6 +214,13 @@ export async function prewarmPageBinaries(pageHandles: readonly string[], applyE
     prewarmInFlight.set(key, task);
     return task;
   }));
+}
+
+/** Clears all prewarmed page binary entries and revokes their object URLs. */
+export function clearPrewarmedPageBinaries(): void {
+  prewarmedPages.clear();
+  prewarmInFlight.clear();
+  prewarmClaimed.clear();
 }
 
 /** Pops a prewarmed page binary payload and transfers blob URL ownership to the caller. */

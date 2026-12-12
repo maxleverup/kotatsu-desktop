@@ -493,6 +493,13 @@ test('PagesCache caches non-empty responses for TTL, coalesces in-flight calls a
   assert.equal(r3,r1);
   assert.equal(calls,1);
   assert.equal(cache.peek('ch-1',Date.now()+120_000),undefined);
+  await cache.getOrLoad('ch-2',async()=>[{id:'2',pageHandle:'p2'}]);
+  assert.equal(cache.peek('ch-2')?.[0]?.pageHandle,'p2');
+  cache.delete('ch-2');
+  assert.equal(cache.peek('ch-2'),undefined);
+  await cache.getOrLoad('ch-3',async()=>[{id:'3',pageHandle:'p3'}]);
+  cache.clear();
+  assert.equal(cache.peek('ch-3'),undefined);
 });
 
 import type {AppUpdateInfo,AppUpdateProgress,ReaderSettings} from '../types.ts';

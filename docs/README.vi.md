@@ -6,7 +6,7 @@
 
 **[Kotatsu Desktop](https://github.com/maxleverup/kotatsu-desktop) là trình đọc truyện tranh mã nguồn mở miễn phí dành cho Windows thuộc dự án Kotatsu Green, tích hợp sẵn kho nguồn trực tuyến và tự động đồng bộ qua Wi-Fi với ứng dụng Kotatsu Green Android.**
 
-![Windows 10/11](https://img.shields.io/badge/windows-10%20%7C%2011%20x64-0078d4) [![Release v0.66.0](https://img.shields.io/badge/release-v0.66.0-brightgreen)](https://github.com/maxleverup/kotatsu-desktop/releases/tag/v0.66.0) [![Kotatsu Green APK](https://img.shields.io/badge/companion-Kotatsu%20Green%20APK-3ddc84)](https://github.com/maxleverup/kotatsu-desktop/releases/tag/v0.66.0) [![License: GPLv3](https://img.shields.io/badge/license-GPLv3-blue)](http://www.gnu.org/licenses/gpl-3.0.en.html)
+![Windows 10/11](https://img.shields.io/badge/windows-10%20%7C%2011%20x64-0078d4) [![Release v0.67.0](https://img.shields.io/badge/release-v0.67.0-brightgreen)](https://github.com/maxleverup/kotatsu-desktop/releases/tag/v0.67.0) [![Kotatsu Green APK](https://img.shields.io/badge/companion-Kotatsu%20Green%20APK-3ddc84)](https://github.com/maxleverup/kotatsu-desktop/releases/tag/v0.67.0) [![License: GPLv3](https://img.shields.io/badge/license-GPLv3-blue)](http://www.gnu.org/licenses/gpl-3.0.en.html)
 
 ### Tính năng nổi bật
 
@@ -15,7 +15,7 @@
 -   **350+ nguồn truyện tuyển chọn** thuộc 5 ngôn ngữ giao diện & danh mục ưu tiên (Tiếng Việt, Anh, Nhật, Hàn, Trung), cùng **950+ nguồn** trên 43 ngôn ngữ trong Tìm kiếm nâng cao đa nguồn — hỗ trợ ghim nguồn, kiểm tra hoạt động và tự động chuyển đổi tên miền dự phòng
 -   **Tìm kiếm & Bộ lọc nâng cao đa ngôn ngữ:** tìm đồng loạt qua toàn bộ nguồn đang hoạt động bất kể ngôn ngữ, hỗ trợ chọn/loại trừ thể loại, trạng thái phát hành, giới hạn độ tuổi, loại truyện, số chương tối thiểu, tác giả, khoảng năm và tự động ánh xạ thể loại xuyên ngôn ngữ
 -   **Zoom `Ctrl + Cuộn chuột` bám con trỏ & Trình đọc Desktop:** giữ `Ctrl` + lăn chuột để phóng to/thu nhỏ mượt mà ngay tại vị trí con trỏ không bị lệch (`Ctrl + 0` hoặc bấm nhãn `%` để đặt lại), kéo chuột để lia ảnh khi đã zoom, `F11` toàn màn hình ở mọi nơi, cử chỉ **Chà ngang để tẩy ảnh (Wipe to Erase)** tự động ẩn banner quảng cáo ở các chương sau, mở nhanh **Đọc tiếp** với cơ chế tải trước ngầm và bảng hướng dẫn thao tác lần đầu
--   **Tự động đồng bộ Wi-Fi nội bộ (LAN Sync):** tự động dò tìm thiết bị và đồng bộ lịch sử, tiến trình đọc theo thời gian thực qua mạng Wi-Fi nội bộ giữa Kotatsu Desktop và [Kotatsu Green Android APK](https://github.com/maxleverup/kotatsu-desktop/releases/tag/v0.66.0) — không cần tài khoản hay máy chủ trung gian
+-   **Tự động đồng bộ Wi-Fi nội bộ (LAN Sync):** tự động dò tìm thiết bị và đồng bộ lịch sử, tiến trình đọc theo thời gian thực qua mạng Wi-Fi nội bộ giữa Kotatsu Desktop và [Kotatsu Green Android APK](https://github.com/maxleverup/kotatsu-desktop/releases/tag/v0.67.0) — không cần tài khoản hay máy chủ trung gian
 -   **Kiểm tra cập nhật GitHub & Changelog tích hợp:** tự động hoặc chủ động kiểm tra bản phát hành mới trong **Cài đặt → Cập nhật**, hiển thị ghi chú phát hành và thông tin gói tải để bạn chọn *Cập nhật ngay*, *Để sau* hoặc *Bỏ qua bản này*, kèm tiến trình tải trực tiếp & kiểm tra SHA256
 -   **Khám phá & Danh mục:** mục *Dành cho bạn*, bảng xếp hạng *Top* (`Hôm nay` / `Tuần này` / `Tháng này`) và lọc sâu từng nguồn
 -   **Thay thế nguồn (Migrate):** chuyển truyện sang nguồn mới mượt mà cùng toàn bộ lịch sử đọc, ánh xạ đúng chương/trang/vị trí cuộn đang đọc dở, yêu thích và dấu trang
@@ -56,13 +56,13 @@
 
 ### Tải xuống
 
-Tải bộ cài đặt Windows mới nhất, bản Portable và Kotatsu Green Android APK tại **[GitHub Releases](https://github.com/maxleverup/kotatsu-desktop/releases/tag/v0.66.0)**:
+Tải bộ cài đặt Windows mới nhất, bản Portable và Kotatsu Green Android APK tại **[GitHub Releases](https://github.com/maxleverup/kotatsu-desktop/releases/tag/v0.67.0)**:
 
 <div align="left">
 
--   **Bộ cài Windows (`.exe`):** [`KotatsuDesktop-Setup-v66.exe`](https://github.com/maxleverup/kotatsu-desktop/releases/download/v0.66.0/KotatsuDesktop-Setup-v66.exe) — trình cài đặt chuẩn đóng gói sẵn ứng dụng desktop, Java runtime và parser bridge, tự tạo shortcut Start Menu & Desktop, kiểm tra WebView2 và có trình gỡ sạch sẽ.
--   **Bản chạy ngay Windows Portable (`.zip`):** [`KotatsuDesktop-Portable.zip`](https://github.com/maxleverup/kotatsu-desktop/releases/download/v0.66.0/KotatsuDesktop-Portable.zip) — giải nén là chạy, lưu dữ liệu hồ sơ cục bộ trong thư mục `data/`.
--   **Kotatsu Green Android (`.apk`):** [`KotatsuGreen-Android-v5.apk`](https://github.com/maxleverup/kotatsu-desktop/releases/download/v0.66.0/KotatsuGreen-Android-v5.apk) — bản di động đồng hành tích hợp sẵn tự động đồng bộ Wi-Fi nội bộ với bản Windows.
+-   **Bộ cài Windows (`.exe`):** [`KotatsuDesktop-Setup-v67.exe`](https://github.com/maxleverup/kotatsu-desktop/releases/download/v0.67.0/KotatsuDesktop-Setup-v67.exe) — trình cài đặt chuẩn đóng gói sẵn ứng dụng desktop, Java runtime và parser bridge, tự tạo shortcut Start Menu & Desktop, kiểm tra WebView2 và có trình gỡ sạch sẽ.
+-   **Bản chạy ngay Windows Portable (`.zip`):** [`KotatsuDesktop-Portable.zip`](https://github.com/maxleverup/kotatsu-desktop/releases/download/v0.67.0/KotatsuDesktop-Portable.zip) — giải nén là chạy, lưu dữ liệu hồ sơ cục bộ trong thư mục `data/`.
+-   **Kotatsu Green Android (`.apk`):** [`KotatsuGreen-Android-v6.apk`](https://github.com/maxleverup/kotatsu-desktop/releases/download/v0.67.0/KotatsuGreen-Android-v6.apk) — bản di động đồng hành tích hợp sẵn tự động đồng bộ Wi-Fi nội bộ với bản Windows.
 
 </div>
 

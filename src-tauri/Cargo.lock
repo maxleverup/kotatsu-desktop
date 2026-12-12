@@ -1815,7 +1815,7 @@ dependencies = [
 
 [[package]]
 name = "kotatsu-desktop"
-version = "0.66.0"
+version = "0.67.0"
 dependencies = [
  "base64 0.22.1",
  "rand",

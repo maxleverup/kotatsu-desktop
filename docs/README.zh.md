@@ -6,7 +6,7 @@
 
 **[Kotatsu Desktop](https://github.com/maxleverup/kotatsu-desktop) 是 Kotatsu Green 团队推出的免费开源 Windows 漫画阅读器，内置海量在线图源并支持与 Kotatsu Green Android 应用自动局域网 Wi-Fi 同步。**
 
-![Windows 10/11](https://img.shields.io/badge/windows-10%20%7C%2011%20x64-0078d4) [![Release v0.66.0](https://img.shields.io/badge/release-v0.66.0-brightgreen)](https://github.com/maxleverup/kotatsu-desktop/releases/tag/v0.66.0) [![Kotatsu Green APK](https://img.shields.io/badge/companion-Kotatsu%20Green%20APK-3ddc84)](https://github.com/maxleverup/kotatsu-desktop/releases/tag/v0.66.0) [![License: GPLv3](https://img.shields.io/badge/license-GPLv3-blue)](http://www.gnu.org/licenses/gpl-3.0.en.html)
+![Windows 10/11](https://img.shields.io/badge/windows-10%20%7C%2011%20x64-0078d4) [![Release v0.67.0](https://img.shields.io/badge/release-v0.67.0-brightgreen)](https://github.com/maxleverup/kotatsu-desktop/releases/tag/v0.67.0) [![Kotatsu Green APK](https://img.shields.io/badge/companion-Kotatsu%20Green%20APK-3ddc84)](https://github.com/maxleverup/kotatsu-desktop/releases/tag/v0.67.0) [![License: GPLv3](https://img.shields.io/badge/license-GPLv3-blue)](http://www.gnu.org/licenses/gpl-3.0.en.html)
 
 ### 主要功能
 
@@ -15,7 +15,7 @@
 -   **350+ 精选在线漫画图源**（支持英语、越南语、日语、韩语、中文 5 大优先界面与目录语言），全站高级搜索支持 **43 种语言、950+ 在线图源** — 支持图源置顶、连通性检测与自动域名镜像切换
 -   **多语言通用高级搜索与筛选：** 无论图源语言如何均可同时跨源检索，支持题材包含/排除标签、连载状态、内容分级、作品类型、最少章节数、作者、年份区间以及自动跨语言题材映射
 -   **指针锚定 `Ctrl + 滚轮` 缩放与桌面阅读器：** 按住 `Ctrl` 滚动滚轮即可围绕鼠标指针平滑缩放且不偏移光标（按 `Ctrl + 0` 或点击 `%` 徽章重置为 100%），放大后拖拽平移，任意界面按 `F11` 全屏，支持 **横向涂抹擦除图片（Wipe to Erase）** 并在后续章节自动隐藏广告横幅，后台预热秒开“继续阅读”，附带首次阅读手势引导
--   **自动 Wi-Fi 局域网同步（LAN Sync）：** 同一局域网下自动发现设备并实时同步 Kotatsu Desktop 与 [Kotatsu Green Android APK](https://github.com/maxleverup/kotatsu-desktop/releases/tag/v0.66.0) 之间的阅读历史和进度 — 无需登录账号或第三方服务器
+-   **自动 Wi-Fi 局域网同步（LAN Sync）：** 同一局域网下自动发现设备并实时同步 Kotatsu Desktop 与 [Kotatsu Green Android APK](https://github.com/maxleverup/kotatsu-desktop/releases/tag/v0.67.0) 之间的阅读历史和进度 — 无需登录账号或第三方服务器
 -   **内置 GitHub 更新检测与更新日志弹窗：** 在 **设置 → 更新** 中自动或手动检查 GitHub Releases，弹窗展示更新日志与安装包信息，可自由选择 *立即更新*、*稍后提醒* 或 *跳过此版本*，并附带实时下载进度条与 SHA256 校验
 -   **发现与图源浏览：** 提供 *为你推荐*、分时段 *排行榜*（今日 / 本周 / 本月）与单图源精细筛选浏览
 -   **图源迁移（替代来源）：** 更换作品图源时自动迁移完整阅读历史、匹配的章节进度、页码与滚动位置、收藏分类与书签
@@ -56,13 +56,13 @@
 
 ### 下载安装
 
-前往 **[GitHub Releases](https://github.com/maxleverup/kotatsu-desktop/releases/tag/v0.66.0)** 下载最新版 Windows 安装程序、便携压缩包及 Kotatsu Green Android APK：
+前往 **[GitHub Releases](https://github.com/maxleverup/kotatsu-desktop/releases/tag/v0.67.0)** 下载最新版 Windows 安装程序、便携压缩包及 Kotatsu Green Android APK：
 
 <div align="left">
 
--   **Windows 安装程序（`.exe`）：** [`KotatsuDesktop-Setup-v66.exe`](https://github.com/maxleverup/kotatsu-desktop/releases/download/v0.66.0/KotatsuDesktop-Setup-v66.exe) — 标准安装向导，内置桌面端程序、Java 运行时与解析桥接器，自动创建开始菜单与桌面快捷方式，检测 WebView2 运行时并注册干净的卸载程序。
--   **Windows 便携版（`.zip`）：** [`KotatsuDesktop-Portable.zip`](https://github.com/maxleverup/kotatsu-desktop/releases/download/v0.66.0/KotatsuDesktop-Portable.zip) — 解压即用，所有配置与书架数据保存在同级 `data/` 目录中。
--   **Kotatsu Green Android（`.apk`）：** [`KotatsuGreen-Android-v5.apk`](https://github.com/maxleverup/kotatsu-desktop/releases/download/v0.66.0/KotatsuGreen-Android-v5.apk) — 配套移动端应用，支持与桌面版自动局域网 Wi-Fi 同步阅读进度。
+-   **Windows 安装程序（`.exe`）：** [`KotatsuDesktop-Setup-v67.exe`](https://github.com/maxleverup/kotatsu-desktop/releases/download/v0.67.0/KotatsuDesktop-Setup-v67.exe) — 标准安装向导，内置桌面端程序、Java 运行时与解析桥接器，自动创建开始菜单与桌面快捷方式，检测 WebView2 运行时并注册干净的卸载程序。
+-   **Windows 便携版（`.zip`）：** [`KotatsuDesktop-Portable.zip`](https://github.com/maxleverup/kotatsu-desktop/releases/download/v0.67.0/KotatsuDesktop-Portable.zip) — 解压即用，所有配置与书架数据保存在同级 `data/` 目录中。
+-   **Kotatsu Green Android（`.apk`）：** [`KotatsuGreen-Android-v6.apk`](https://github.com/maxleverup/kotatsu-desktop/releases/download/v0.67.0/KotatsuGreen-Android-v6.apk) — 配套移动端应用，支持与桌面版自动局域网 Wi-Fi 同步阅读进度。
 
 </div>
 

@@ -16,6 +16,8 @@ import org.koitharu.kotatsu.parsers.util.mergeWith
 private const val HEADER_MANGA_SOURCE = "X-Manga-Source"
 private const val HEADER_USER_AGENT = "User-Agent"
 private const val HEADER_REFERER = "Referer"
+private const val HEADER_ORIGIN = "Origin"
+private const val MANGABALL_MAX_CHAPTER_LIMIT = 200
 
 private val duaLeoMalformedPageQuery = Regex("^(.*?)\\?page=(\\d+)$")
 private val duaLeoHtmlListPath = Regex("^(/truyen-moi-cap-nhat|/top-ngay|/tim-kiem|/the-loai/[^/]+)\\.html$")
@@ -46,6 +48,31 @@ internal fun normalizeVietnameseSourceUrl(sourceName: String?, url: HttpUrl): Ht
     }
     return builder?.build() ?: url
 }
+
+private val mangaBallLegacyOrigin = Regex("^https?://(?:www\\.)?mangaball\\.com(?=$|/)", RegexOption.IGNORE_CASE)
+
+internal fun normalizeMangaBallUrl(sourceName: String?, url: HttpUrl): HttpUrl {
+    val isMangaBall = (sourceName?.startsWith("MANGABALL_") == true) ||
+        url.host.equals("mangaball.com", ignoreCase = true) ||
+        url.host.equals("www.mangaball.com", ignoreCase = true) ||
+        url.host.equals("mangaball.net", ignoreCase = true)
+    if (!isMangaBall) return url
+
+    var builder: HttpUrl.Builder? = null
+    if (url.host.equals("mangaball.com", ignoreCase = true) || url.host.equals("www.mangaball.com", ignoreCase = true)) {
+        builder = url.newBuilder().host("mangaball.net")
+    }
+    if (url.encodedPath == "/api/v1/title/chapter-listing") {
+        val limit = url.queryParameter("limit")?.toIntOrNull()
+        if (limit != null && limit > MANGABALL_MAX_CHAPTER_LIMIT) {
+            builder = (builder ?: url.newBuilder()).setQueryParameter("limit", MANGABALL_MAX_CHAPTER_LIMIT.toString())
+        }
+    }
+    return builder?.build() ?: url
+}
+
+internal fun normalizeMangaBallHeaderUrl(value: String?): String? =
+    value?.let { mangaBallLegacyOrigin.replace(it, "https://mangaball.net") }
 
 internal class CommonHeadersInterceptor(
     private val contextProvider: () -> DesktopMangaLoaderContext,
@@ -90,7 +117,10 @@ internal class CommonHeadersInterceptor(
                 .apply { if (request.url.port == 80) port(443) }
                 .build()
         } else request.url
-        val normalizedUrl = normalizeVietnameseSourceUrl(source?.name, upgradedUrl)
+        val normalizedUrl = normalizeMangaBallUrl(
+            source?.name,
+            normalizeVietnameseSourceUrl(source?.name, upgradedUrl),
+        )
         val baseReq = if (normalizedUrl != request.url) request.newBuilder().url(normalizedUrl).build() else request
 
         val headersBuilder = baseReq.headers.newBuilder()
@@ -109,6 +139,19 @@ internal class CommonHeadersInterceptor(
             val asciiDomain = runCatching { IDN.toASCII(parser.domain) }.getOrNull()?.takeIf { it.isNotBlank() }
             if (asciiDomain != null) {
                 headersBuilder.set(HEADER_REFERER, "https://$asciiDomain/")
+            }
+        }
+        val isMangaBallRequest = source?.name?.startsWith("MANGABALL_") == true ||
+            normalizedUrl.host.equals("mangaball.net", ignoreCase = true)
+        if (isMangaBallRequest) {
+            val currentReferer = headersBuilder[HEADER_REFERER]
+            headersBuilder.set(
+                HEADER_REFERER,
+                if (currentReferer.isNullOrBlank()) "https://mangaball.net/" else normalizeMangaBallHeaderUrl(currentReferer)!!,
+            )
+            val currentOrigin = headersBuilder[HEADER_ORIGIN]
+            if (!currentOrigin.isNullOrBlank()) {
+                headersBuilder.set(HEADER_ORIGIN, normalizeMangaBallHeaderUrl(currentOrigin)!!)
             }
         }
 

@@ -35,7 +35,7 @@ kotlin {
 application { mainClass.set("desktop.kotatsu.BridgeServerKt") }
 tasks.test { useJUnitPlatform() }
 tasks.shadowJar {
-    archiveFileName.set("kotatsu-parser-bridge-v34.jar")
+    archiveFileName.set("kotatsu-parser-bridge-v35.jar")
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     mergeServiceFiles()
 }

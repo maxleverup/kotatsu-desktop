@@ -2,7 +2,7 @@
 import {memo,useCallback,useEffect,useLayoutEffect,useMemo,useReducer,useRef,useState} from 'react';
 import {listen} from '@tauri-apps/api/event';
 import {Library,History as HistoryIcon,Compass,Layers,Bookmark,ChartColumn,Settings,BookOpen,Menu,ArrowLeft} from 'lucide-react';
-import {api,prewarmPageBinaries,type DismissedManga,type MangaOverride,type Source,type SourceDomainOverride} from './api';
+import {api,clearPrewarmedPageBinaries,isStaleBridgeHandleError,prewarmPageBinaries,type DismissedManga,type MangaOverride,type Source,type SourceDomainOverride} from './api';
 import {GlobalSearchView,LibraryViews,type Local,type History,type Favourite,type Bookmarks,type SourceState,seed} from './components/LibraryViews';
 import {clearFaviconFailures} from './components/SourceFavicon';
 import {filterSourcesByLanguages,sanitizeSourceLanguages} from './sourceLanguages';
@@ -478,8 +478,15 @@ export function App(){
    if(existing)return existing;
   }
   const task=(async()=>{
-   const handle=seedItem.mangaHandle?{mangaHandle:seedItem.mangaHandle,coverHandle:seedItem.coverHandle}:await api.resolve(seedItem);
-   const data=await api.details(handle.mangaHandle,{fast:opts?.fast,force:opts?.force});
+   let handle=seedItem.mangaHandle?{mangaHandle:seedItem.mangaHandle,coverHandle:seedItem.coverHandle}:await api.resolve(seedItem);
+   let data:MangaDetail;
+   try{
+    data=await api.details(handle.mangaHandle,{fast:opts?.fast,force:opts?.force});
+   }catch(err){
+    if(!isStaleBridgeHandleError(err))throw err;
+    handle=await api.resolve(seedItem);
+    data=await api.details(handle.mangaHandle,{fast:opts?.fast,force:opts?.force});
+   }
    const merged:MangaDetail={...data,mangaHandle:data.mangaHandle??handle.mangaHandle,coverHandle:data.coverHandle??handle.coverHandle};
    const prev=detailCacheRef.current.get(key);
    if(!prev||opts?.force||!hasUnrepairedTags(merged)||hasUnrepairedTags(prev.detail)){
@@ -555,6 +562,17 @@ export function App(){
    clearBlockedChapterSources();
    clearFaviconFailures();
    if(isVerificationError(detailErrorRef.current))retry();
+  }).then(fn=>{if(cancelled)fn();else unlisten=fn;});
+  return()=>{cancelled=true;unlisten?.();};
+ },[]);
+ useEffect(()=>{
+  let cancelled=false;let unlisten:(()=>void)|undefined;
+  void listen<{port?:number}>('bridge-restarted',()=>{
+   if(cancelled)return;
+   detailCacheRef.current.clear();
+   prewarmedChapterRef.current.clear();
+   api.invalidatePages();
+   clearPrewarmedPageBinaries();
   }).then(fn=>{if(cancelled)fn();else unlisten=fn;});
   return()=>{cancelled=true;unlisten?.();};
  },[]);

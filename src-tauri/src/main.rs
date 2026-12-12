@@ -155,6 +155,10 @@ fn resolve_bridge_paths(exe: &std::path::Path) -> Option<(std::path::PathBuf, st
      return Some((p.to_path_buf(), portable_jdk, portable_jar));
     }
    }
+   let dev_jar_v35 = p.join("parser-bridge/build/libs/kotatsu-parser-bridge-v35.jar");
+   if portable_jdk.is_file() && dev_jar_v35.is_file() {
+    return Some((p.to_path_buf(), portable_jdk, dev_jar_v35));
+   }
    let dev_jar_v34 = p.join("parser-bridge/build/libs/kotatsu-parser-bridge-v34.jar");
    if portable_jdk.is_file() && dev_jar_v34.is_file() {
     return Some((p.to_path_buf(), portable_jdk, dev_jar_v34));
@@ -219,6 +223,42 @@ fn resolve_bridge_paths(exe: &std::path::Path) -> Option<(std::path::PathBuf, st
   None
 }
 
+fn bridge_log_path() -> std::path::PathBuf {
+    std::env::var_os("KOTATSU_PROFILE_DIR")
+        .filter(|d| !d.is_empty())
+        .map(|d| std::path::PathBuf::from(d).join("kotatsu-desktop-bridge.log"))
+        .unwrap_or_else(|| std::env::temp_dir().join("kotatsu-desktop-bridge.log"))
+}
+
+fn open_bridge_log_for_append(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    use std::io::Write;
+    if let Ok(meta) = std::fs::metadata(path) {
+        if meta.len() > 2 * 1024 * 1024 {
+            let prev = path.with_extension("prev.log");
+            let _ = std::fs::remove_file(&prev);
+            let _ = std::fs::rename(path, &prev);
+        }
+    }
+    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let _ = writeln!(file, "\n[kotatsu-bridge] start ts={now}");
+    Ok(file)
+}
+
+fn log_bridge_event(msg: &str) {
+    use std::io::Write;
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(bridge_log_path()) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let _ = writeln!(file, "[kotatsu-bridge] ts={now} {msg}");
+    }
+}
+
 impl Bridge {
  fn is_alive(&self) -> bool {
   let Ok(mut guard) = self.child.lock() else { return false; };
@@ -226,7 +266,6 @@ impl Bridge {
   matches!(child.try_wait(), Ok(None))
  }
  fn shutdown(&self){
-  self.verify_coord.shutting_down.store(true, std::sync::atomic::Ordering::SeqCst);
   drop(self.stdin.lock().unwrap_or_else(|e|e.into_inner()).take());
   if let Some(mut child)=self.child.lock().unwrap_or_else(|e|e.into_inner()).take(){let _=child.kill();let _=child.wait();}
  }
@@ -235,9 +274,9 @@ impl Bridge {
   let (_root, java_exe, jar_path)=resolve_bridge_paths(&exe).ok_or("Không tìm thấy Java hoặc cầu nối")?;
   let token=(0..32).map(|_|format!("{:02x}",rand::random::<u8>())).collect::<String>();
   let (wv_port,wv_token)=start_webview_fetch_server(verify_coord.clone())?;
-  let client=reqwest::blocking::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).pool_max_idle_per_host(32).tcp_nodelay(true).timeout(Duration::from_secs(45)).build().map_err(|e|e.to_string())?;
-  let log_path=std::env::var_os("KOTATSU_PROFILE_DIR").filter(|d|!d.is_empty()).map(|d|std::path::PathBuf::from(d).join("kotatsu-desktop-bridge.log")).unwrap_or_else(||std::env::temp_dir().join("kotatsu-desktop-bridge.log"));
-  let stderr_stdio=std::fs::File::create(&log_path).map(Stdio::from).unwrap_or_else(|_|Stdio::null());
+  let client=reqwest::blocking::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).pool_idle_timeout(Some(Duration::from_secs(15))).pool_max_idle_per_host(32).tcp_nodelay(true).timeout(Duration::from_secs(45)).build().map_err(|e|e.to_string())?;
+  let log_path = bridge_log_path();
+  let stderr_stdio = open_bridge_log_for_append(&log_path).map(Stdio::from).unwrap_or_else(|_| Stdio::null());
   let mut child=Command::new(&java_exe)
    .args(["-Djava.awt.headless=true","-Xms32m","-Xmx512m","-XX:+UseG1GC","-XX:MaxGCPauseMillis=30","-XX:G1PeriodicGCInterval=30000","-XX:+G1PeriodicGCInvokesConcurrent","-XX:MinHeapFreeRatio=10","-XX:MaxHeapFreeRatio=25","-jar"])
    .arg(&jar_path)
@@ -257,7 +296,7 @@ impl Bridge {
    let _=tx.send(first);
    for _ in lines {}
   });
-  let port=rx.recv_timeout(Duration::from_secs(10)).ok().flatten().and_then(|s|s.strip_prefix("KOTATSU_BRIDGE_PORT=")?.parse::<u16>().ok());
+  let port=rx.recv_timeout(Duration::from_secs(15)).ok().flatten().and_then(|s|s.strip_prefix("KOTATSU_BRIDGE_PORT=")?.parse::<u16>().ok());
   match port.filter(|p|*p!=0){Some(port)=>Ok(Self{domains_synced_fast:std::sync::atomic::AtomicBool::new(false),domains_synced:std::sync::Mutex::new(false),warmed:std::sync::atomic::AtomicBool::new(false),sync_lock:std::sync::Mutex::new(()),verify_urls:std::sync::Mutex::new(std::collections::HashMap::new()),verified_sources:std::sync::Mutex::new(Vec::new()),verify_coord,stdin:std::sync::Mutex::new(stdin),child:std::sync::Mutex::new(Some(child)),port,token,client}),None=>{let _=child.kill();let _=child.wait();Err("Cầu nối không khởi động".into())}}
  }
 }
@@ -355,7 +394,15 @@ impl LazyBridge {
             }
         };
         drop(guard);
+        let had_dead = dead_bridge.is_some();
         if let Some(old) = dead_bridge {
+            let status_desc = old
+                .child
+                .lock()
+                .ok()
+                .and_then(|mut g| g.as_mut().and_then(|c| c.try_wait().ok().flatten()).map(|s| format!("{s}")))
+                .unwrap_or_else(|| "unknown".into());
+            log_bridge_event(&format!("wait_ready evicted port={} exit={status_desc}", old.port));
             drop(old.stdin.lock().unwrap_or_else(|e| e.into_inner()).take());
             if let Some(mut child) = old.child.lock().unwrap_or_else(|e| e.into_inner()).take() {
                 let _ = child.kill();
@@ -374,11 +421,17 @@ impl LazyBridge {
         }
         match started {
             Ok(b) => {
+                let new_port = b.port;
                 let arc = std::sync::Arc::new(b);
                 {
                     let mut guard = self.slot.lock().unwrap_or_else(|e| e.into_inner());
                     *guard = BridgeSlot::Ready(arc.clone());
                     self.cv.notify_all();
+                }
+                if had_dead {
+                    if let Some(app) = self.verify_coord.app_handle.get() {
+                        let _ = app.emit("bridge-restarted", json!({ "port": new_port }));
+                    }
                 }
                 Ok(arc)
             }
@@ -410,6 +463,7 @@ impl LazyBridge {
             }
         };
         if let Some(old) = evicted {
+            log_bridge_event(&format!("restart_and_get evicted port={} alive={}", old.port, old.is_alive()));
             drop(old.stdin.lock().unwrap_or_else(|e| e.into_inner()).take());
             if let Some(mut child) = old.child.lock().unwrap_or_else(|e| e.into_inner()).take() {
                 let _ = child.kill();
@@ -418,6 +472,7 @@ impl LazyBridge {
         }
         let bridge = self.get(app)?;
         let _ = sync_rules(app, &bridge);
+        let _ = app.emit("bridge-restarted", json!({ "port": bridge.port }));
         Ok(bridge)
     }
 
@@ -908,6 +963,79 @@ fn is_idempotent_bridge_action(action: &str) -> bool {
     )
 }
 
+fn is_safe_live_retry_action(action: &str) -> bool {
+    is_idempotent_bridge_action(action)
+        || matches!(
+            action,
+            "details" | "pages" | "page" | "page_image" | "image" | "chapter_counts" | "prefetch"
+        )
+}
+
+fn send_on_bridge_with_retry<F>(
+    bridge: &Bridge,
+    allow_live_retry: bool,
+    mut build_and_send: F,
+) -> Result<reqwest::blocking::Response, (reqwest::Error, bool)>
+where
+    F: FnMut(&Bridge, bool) -> Result<reqwest::blocking::Response, reqwest::Error>,
+{
+    match build_and_send(bridge, false) {
+        Ok(r) => Ok(r),
+        Err(err) if !err.is_timeout() => {
+            if allow_live_retry && bridge.is_alive() {
+                match build_and_send(bridge, true) {
+                    Ok(r) => return Ok(r),
+                    Err(err2) if err2.is_connect() && bridge.is_alive() => {
+                        std::thread::sleep(Duration::from_millis(150));
+                        match build_and_send(bridge, true) {
+                            Ok(r) => return Ok(r),
+                            Err(err3) => {
+                                let should_restart = !err3.is_timeout() && (err3.is_connect() || !bridge.is_alive());
+                                return Err((err3, should_restart));
+                            }
+                        }
+                    }
+                    Err(err2) => {
+                        let should_restart = !err2.is_timeout() && (err2.is_connect() || !bridge.is_alive());
+                        return Err((err2, should_restart));
+                    }
+                }
+            }
+            let should_restart = err.is_connect() || !bridge.is_alive();
+            Err((err, should_restart))
+        }
+        Err(err) => Err((err, false)),
+    }
+}
+
+fn send_bridge_with_recovery<F>(
+    app: &tauri::AppHandle,
+    allow_live_retry: bool,
+    allow_restart_retry: bool,
+    mut build_and_send: F,
+) -> Result<(std::sync::Arc<Bridge>, reqwest::blocking::Response), String>
+where
+    F: FnMut(&Bridge, bool) -> Result<reqwest::blocking::Response, reqwest::Error>,
+{
+    let state = app.state::<State>();
+    let mut b = state.0.get(app)?;
+    match send_on_bridge_with_retry(&b, allow_live_retry, &mut build_and_send) {
+        Ok(r) => Ok((b, r)),
+        Err((err, should_restart)) => {
+            if should_restart && allow_restart_retry {
+                b = state.0.restart_and_get(app, b.port)?;
+                let r = build_and_send(&b, false).map_err(|e2| classify_bridge_send_error(&e2).to_string())?;
+                Ok((b, r))
+            } else {
+                if !b.is_alive() {
+                    let _ = state.0.restart_and_get(app, b.port);
+                }
+                Err(classify_bridge_send_error(&err).to_string())
+            }
+        }
+    }
+}
+
 #[tauri::command]
 async fn bridge(app:tauri::AppHandle, action:String, arg:Option<String>, payload:Option<Value>)->Result<Value,String>{
  let input=arg.unwrap_or_default();
@@ -933,26 +1061,23 @@ async fn bridge(app:tauri::AppHandle, action:String, arg:Option<String>, payload
  "alternatives"=>("/alternatives".into(),Some(payload.ok_or("Thiếu tên truyện")?)),
  "details"=>{let mut obj=match payload{Some(Value::Object(map))=>map,_=>serde_json::Map::new()};obj.insert("mangaHandle".into(),Value::String(input.clone()));("/details".into(),Some(Value::Object(obj)))},"pages"=>("/pages".into(),Some(json!({"chapterHandle":input}))),"page"=>("/page-url".into(),Some(json!({"pageHandle":input}))),"image"=>("/image".into(),Some(json!({"imageHandle":input}))),_=>return Err("Yêu cầu không hợp lệ".into())};
  tauri::async_runtime::spawn_blocking(move || {
-  let state=app.state::<State>();
-  let mut b=state.0.get(&app)?;
-  let send_once=|bridge_ref: &Bridge| {
-   let url=format!("http://127.0.0.1:{}{path}", bridge_ref.port);
-   let req=match body.as_ref(){Some(body)=>bridge_ref.client.post(url).json(body),None=>bridge_ref.client.get(url)};
-   req.header("X-Bridge-Token",&bridge_ref.token).send()
-  };
-  let res=match send_once(&b) {
-   Ok(r) => r,
-   Err(err) if !err.is_timeout() && is_idempotent_bridge_action(&action) && (err.is_connect() || !b.is_alive()) => {
-    b=state.0.restart_and_get(&app, b.port)?;
-    send_once(&b).map_err(|e2| classify_bridge_send_error(&e2).to_string())?
-   }
-   Err(err) => {
-    if !err.is_timeout() && !b.is_alive() {
-     let _=state.0.restart_and_get(&app, b.port);
+  let (b, res) = send_bridge_with_recovery(
+   &app,
+   is_safe_live_retry_action(&action),
+   is_idempotent_bridge_action(&action),
+   |bridge_ref, close| {
+    let url = format!("http://127.0.0.1:{}{path}", bridge_ref.port);
+    let mut req = match body.as_ref() {
+     Some(body) => bridge_ref.client.post(url).json(body),
+     None => bridge_ref.client.get(url),
     }
-    return Err(classify_bridge_send_error(&err).to_string());
-   }
-  };
+    .header("X-Bridge-Token", &bridge_ref.token);
+    if close {
+     req = req.header("Connection", "close");
+    }
+    req.send()
+   },
+  )?;
   if !res.status().is_success(){return Err(record_and_read_bridge_error(&b, &input, res));}
   if action=="image" {use base64::Engine; let mime=res.headers().get("content-type").and_then(|v|v.to_str().ok()).unwrap_or("").to_owned(); if !matches!(mime.as_str(),"image/png"|"image/jpeg"|"image/webp"|"image/gif"|"image/avif"){return Err("Định dạng ảnh không hỗ trợ".into());} let bytes=res.bytes().map_err(|e|e.to_string())?; Ok(json!(format!("data:{mime};base64,{}",base64::engine::general_purpose::STANDARD.encode(bytes))))}else{let mut value:Value=res.json().map_err(|e|e.to_string())?; if action=="erase_remember" {for field in ["hash_horizontal","hash_vertical","page_id"] {if let Some(item)=value["rule"].get_mut(field){if let Some(n)=item.as_i64(){*item=Value::String(n.to_string());}}}} Ok(value)}
  }).await.map_err(|e|e.to_string())?
@@ -1019,22 +1144,16 @@ fn resolve_cover_frame(
 
         let _permit = pipeline.acquire_bridge_permit();
         let payload = target.bridge_payload();
-        let state = app.state::<State>();
-        let mut bridge = state.0.get(app)?;
-        let send_cover = |b: &Bridge| {
-            b.client.post(format!("http://127.0.0.1:{}/cover", b.port))
+        let (bridge, response) = send_bridge_with_recovery(app, true, true, |b, close| {
+            let mut req = b.client
+                .post(format!("http://127.0.0.1:{}/cover", b.port))
                 .header("X-Bridge-Token", &b.token)
-                .json(&payload)
-                .send()
-        };
-        let response = match send_cover(&bridge) {
-            Ok(r) => r,
-            Err(err) if !err.is_timeout() && (err.is_connect() || !bridge.is_alive()) => {
-                bridge = state.0.restart_and_get(app, bridge.port)?;
-                send_cover(&bridge).map_err(|e2| classify_bridge_send_error(&e2).to_string())?
+                .json(&payload);
+            if close {
+                req = req.header("Connection", "close");
             }
-            Err(err) => return Err(classify_bridge_send_error(&err).to_string()),
-        };
+            req.send()
+        })?;
         if !response.status().is_success() {
             return Err(record_and_read_bridge_error(&bridge, "", response));
         }
@@ -1189,18 +1308,19 @@ async fn page_binary(app: tauri::AppHandle, page_handle: String, apply_erase: bo
         return Err("Trang không hợp lệ".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<State>();
-        let bridge = state.0.get(&app)?;
-        let client = &bridge.client;
-        let token = &bridge.token;
-        let port = bridge.port;
         const META_MAX: usize = 512 * 1024;
         const IMAGE_MAX: usize = 32 * 1024 * 1024;
         const FRAME_MAX: usize = 4 + META_MAX + IMAGE_MAX;
-        let response = client.post(format!("http://127.0.0.1:{port}/page-binary"))
-            .header("X-Bridge-Token", token)
-            .json(&json!({"pageHandle":page_handle,"applyErase":apply_erase}))
-            .send().map_err(|e| classify_bridge_send_error(&e).to_string())?;
+        let (bridge, response) = send_bridge_with_recovery(&app, true, false, |b, close| {
+            let mut req = b.client
+                .post(format!("http://127.0.0.1:{}/page-binary", b.port))
+                .header("X-Bridge-Token", &b.token)
+                .json(&json!({"pageHandle":page_handle,"applyErase":apply_erase}));
+            if close {
+                req = req.header("Connection", "close");
+            }
+            req.send()
+        })?;
         if !response.status().is_success() {
             return Err(record_and_read_bridge_error(&bridge, "", response));
         }
@@ -1241,21 +1361,15 @@ async fn favicon_binary(app: tauri::AppHandle, source: String) -> Result<tauri::
                 return Ok(tauri::ipc::Response::new(cached));
             }
         }
-        let state = app.state::<State>();
-        let mut bridge = state.0.get(&app)?;
-        let send_fav = |b: &Bridge| {
-            b.client.get(format!("http://127.0.0.1:{}/sources/{source}/favicon", b.port))
-                .header("X-Bridge-Token", &b.token)
-                .send()
-        };
-        let response = match send_fav(&bridge) {
-            Ok(r) => r,
-            Err(err) if !err.is_timeout() && (err.is_connect() || !bridge.is_alive()) => {
-                bridge = state.0.restart_and_get(&app, bridge.port)?;
-                send_fav(&bridge).map_err(|e2| classify_bridge_send_error(&e2).to_string())?
+        let (_bridge, response) = send_bridge_with_recovery(&app, true, true, |b, close| {
+            let mut req = b.client
+                .get(format!("http://127.0.0.1:{}/sources/{source}/favicon", b.port))
+                .header("X-Bridge-Token", &b.token);
+            if close {
+                req = req.header("Connection", "close");
             }
-            Err(err) => return Err(classify_bridge_send_error(&err).to_string()),
-        };
+            req.send()
+        })?;
         if !response.status().is_success() {
             return Err(format!("favicon_missing ({})", response.status().as_u16()));
         }
@@ -1294,9 +1408,17 @@ async fn get_verified_sources(app: tauri::AppHandle) -> Result<Vec<String>, Stri
 }
 
 fn push_source_domains(bridge: &Bridge, domains: &db::SourceDomains) -> Result<(), String> {
-    bridge.client.post(format!("http://127.0.0.1:{}/source-domains", bridge.port))
-        .header("X-Bridge-Token", &bridge.token).json(domains).send()
-        .and_then(|response| response.error_for_status())
+    let url = format!("http://127.0.0.1:{}/source-domains", bridge.port);
+    let response = send_on_bridge_with_retry(bridge, true, |b, close| {
+        let mut req = b.client.post(&url).header("X-Bridge-Token", &b.token).json(domains);
+        if close {
+            req = req.header("Connection", "close");
+        }
+        req.send()
+    })
+    .map_err(|_| "Không đồng bộ được tên miền với cầu nối".to_string())?;
+    response
+        .error_for_status()
         .map_err(|_| "Không đồng bộ được tên miền với cầu nối".to_string())?;
     Ok(())
 }
@@ -1404,8 +1526,13 @@ pub(crate) fn is_same_verify_origin(target: &reqwest::Url, candidate: &reqwest::
 
 fn format_bridge_error(status: u16, body: &[u8]) -> String {
     if let Ok(value) = serde_json::from_slice::<Value>(body) {
-        if let Some(code) = value["error"].as_str().filter(|code| matches!(*code, "cover_missing" | "cover_unsupported")) {
-            return code.to_string();
+        if let Some(code) = value["error"].as_str() {
+            if matches!(code, "cover_missing" | "cover_unsupported") {
+                return code.to_string();
+            }
+            if matches!(code, "unknown_handle" | "unknown_page_or_field") {
+                return "stale_bridge_handle".to_string();
+            }
         }
         if let Some(message) = value["message"].as_str().filter(|s| !s.trim().is_empty()) {
             return if message.contains("HTTP ") { message.into() } else { format!("{message} (HTTP {status})") };
@@ -1449,6 +1576,9 @@ fn record_and_read_bridge_error(bridge: &Bridge, source_hint: &str, response: re
 fn upstream_error_messages_and_verify_origin() {
     assert!(format_bridge_error(403,b"{}").contains("HTTP 403"));
     assert!(format_bridge_error(502,br#"{"message":"Upstream (HTTP 503)."}"#).contains("HTTP 503"));
+    assert_eq!(format_bridge_error(404, br#"{"error":"unknown_page_or_field"}"#), "stale_bridge_handle");
+    assert_eq!(format_bridge_error(404, br#"{"error":"unknown_handle"}"#), "stale_bridge_handle");
+    assert!(format_bridge_error(404, br#"{"error":"not_found"}"#).contains("HTTP 404"));
     let target = reqwest::Url::parse("https://www.hentaivnx.autos/tim-truyen?page=2").unwrap();
     let same = reqwest::Url::parse("https://hentaivnx.autos/login").unwrap();
     let cf = reqwest::Url::parse("https://challenges.cloudflare.com/cdn-cgi/challenge").unwrap();
@@ -3025,6 +3155,13 @@ fn resolves_portable_and_workspace_bridge_layouts() {
     assert_eq!(r16, ws_dir);
     assert_eq!(j16, w_jdk.join("java.exe"));
     assert_eq!(b16, w_jar_v34);
+
+    let w_jar_v35 = ws_dir.join("parser-bridge/build/libs/kotatsu-parser-bridge-v35.jar");
+    std::fs::write(&w_jar_v35, b"").unwrap();
+    let (r17, j17, b17) = resolve_bridge_paths(&ws_dir.join("KotatsuDesktop-v70.exe")).expect("workspace v35 preferred");
+    assert_eq!(r17, ws_dir);
+    assert_eq!(j17, w_jdk.join("java.exe"));
+    assert_eq!(b17, w_jar_v35);
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -3094,6 +3231,7 @@ fn classifies_timeout_and_recovers_dead_lazy_bridge() {
         .spawn()
         .unwrap();
     let _ = exited.wait();
+    let shared_coord = std::sync::Arc::new(VerifyCoordinator::new());
     let dead_bridge = std::sync::Arc::new(Bridge {
         domains_synced_fast: std::sync::atomic::AtomicBool::new(false),
         domains_synced: std::sync::Mutex::new(false),
@@ -3101,7 +3239,7 @@ fn classifies_timeout_and_recovers_dead_lazy_bridge() {
         sync_lock: std::sync::Mutex::new(()),
         verify_urls: std::sync::Mutex::new(std::collections::HashMap::new()),
         verified_sources: std::sync::Mutex::new(Vec::new()),
-        verify_coord: std::sync::Arc::new(VerifyCoordinator::new()),
+        verify_coord: shared_coord.clone(),
         stdin: std::sync::Mutex::new(None),
         child: std::sync::Mutex::new(Some(exited)),
         port: closed_port,
@@ -3110,22 +3248,97 @@ fn classifies_timeout_and_recovers_dead_lazy_bridge() {
     });
     assert!(!dead_bridge.is_alive());
     let lazy = LazyBridge {
-        verify_coord: std::sync::Arc::new(VerifyCoordinator::new()),
+        verify_coord: shared_coord.clone(),
         slot: std::sync::Mutex::new(BridgeSlot::Ready(dead_bridge)),
         cv: std::sync::Condvar::new(),
     };
     assert!(lazy.peek_ready().is_none());
-    match lazy.wait_ready() {
+    let ready_res = lazy.wait_ready();
+    assert!(!shared_coord.shutting_down.load(std::sync::atomic::Ordering::SeqCst));
+    match ready_res {
         Ok(recovered) => {
             assert!(recovered.is_alive());
             assert_ne!(recovered.port, closed_port);
             assert!(lazy.peek_ready().is_some());
         }
-        Err(_) => {
+        Err(msg) => {
+            assert_ne!(msg, "Ứng dụng đang đóng");
             assert!(lazy.peek_ready().is_none());
         }
     }
     lazy.shutdown();
+    assert!(shared_coord.shutting_down.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(lazy.wait_ready().err().as_deref(), Some("Ứng dụng đang đóng"));
+}
+
+#[cfg(test)]
+#[test]
+fn retries_stale_keepalive_on_live_bridge_without_restart() {
+    use std::io::{Read, Write};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let srv = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = srv.local_addr().unwrap().port();
+    let attempts = std::sync::Arc::new(AtomicUsize::new(0));
+    let attempts_bg = attempts.clone();
+    let handle = std::thread::spawn(move || {
+        for incoming in srv.incoming() {
+            let Ok(mut stream) = incoming else { break };
+            let n = attempts_bg.fetch_add(1, Ordering::SeqCst) + 1;
+            if n == 1 {
+                drop(stream);
+                continue;
+            }
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut buf = [0u8; 2048];
+            let _ = stream.read(&mut buf);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+            break;
+        }
+    });
+    let live_child = Command::new("ping")
+        .args(["-n", "30", "127.0.0.1"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(0x08000000)
+        .spawn()
+        .unwrap();
+    let client = reqwest::blocking::Client::builder()
+        .no_proxy()
+        .pool_idle_timeout(Some(Duration::from_secs(15)))
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    let coord = std::sync::Arc::new(VerifyCoordinator::new());
+    let bridge = Bridge {
+        domains_synced_fast: std::sync::atomic::AtomicBool::new(true),
+        domains_synced: std::sync::Mutex::new(true),
+        warmed: std::sync::atomic::AtomicBool::new(true),
+        sync_lock: std::sync::Mutex::new(()),
+        verify_urls: std::sync::Mutex::new(std::collections::HashMap::new()),
+        verified_sources: std::sync::Mutex::new(Vec::new()),
+        verify_coord: coord.clone(),
+        stdin: std::sync::Mutex::new(None),
+        child: std::sync::Mutex::new(Some(live_child)),
+        port,
+        token: "tok".into(),
+        client,
+    };
+    assert!(bridge.is_alive());
+    let res = send_on_bridge_with_retry(&bridge, true, |b, close| {
+        let mut req = b.client.get(format!("http://127.0.0.1:{}/sources", b.port));
+        if close {
+            req = req.header("Connection", "close");
+        }
+        req.send()
+    });
+    let resp = res.expect("stale keep-alive EOF should retry cleanly with Connection: close");
+    assert_eq!(resp.status().as_u16(), 200);
+    assert_eq!(resp.text().unwrap(), "ok");
+    assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    assert!(bridge.is_alive());
+    assert!(!coord.shutting_down.load(Ordering::SeqCst));
+    bridge.shutdown();
+    let _ = handle.join();
 }
 
 #[cfg(test)]

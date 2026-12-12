@@ -1,11 +1,11 @@
 ; installer/KotatsuDesktop.iss — Inno Setup 6 / Windows x64 installer
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.66.0"
+  #define MyAppVersion "0.67.0"
 #endif
 
 #ifndef OutputName
-  #define OutputName "KotatsuDesktop-Setup-v66"
+  #define OutputName "KotatsuDesktop-Setup-v67"
 #endif
 
 [Setup]
@@ -17,8 +17,13 @@ AppPublisher=Kotatsu Desktop
 DefaultDirName={autopf}\Kotatsu Desktop
 DefaultGroupName=Kotatsu Desktop
 DisableProgramGroupPage=yes
-ArchitecturesAllowed=x64compatible
-ArchitecturesInstallIn64BitMode=x64compatible
+#if VER >= 0x06030000
+  ArchitecturesAllowed=x64compatible
+  ArchitecturesInstallIn64BitMode=x64compatible
+#else
+  ArchitecturesAllowed=x64
+  ArchitecturesInstallIn64BitMode=x64
+#endif
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=..
@@ -35,7 +40,9 @@ RestartApplications=no
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "japanese"; MessagesFile: "compiler:Languages\Japanese.isl"
+#if FileExists(AddBackslash(CompilerPath) + "Languages\Korean.isl")
 Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
+#endif
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"

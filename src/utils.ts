@@ -364,6 +364,16 @@ export class PagesCache<T> {
     this.inFlight.set(handle, task);
     return task;
   }
+
+  delete(handle: string): void {
+    this.cache.delete(handle);
+    this.inFlight.delete(handle);
+  }
+
+  clear(): void {
+    this.cache.clear();
+    this.inFlight.clear();
+  }
 }
 
 export type RelatedKeyInput = string | {
